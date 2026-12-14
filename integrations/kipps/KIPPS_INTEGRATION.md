@@ -16,3 +16,5 @@ Webhook signatures, stable event IDs, rate limits, provider retry guarantees and
 ## CRM authentication
 
 Use the tenant developer key server-side as `Authorization: Api-Key <key>`. GET on the custom-fields collection returned 401 without credentials and 200 using this format. This checks calls into Contacts. The WhatsApp Agent needs a separate credential for calls to AutoCare. [Developer API key guide](https://docs.kipps.ai/developer-api)
+
+See the [Sprint 1 capability matrix](CAPABILITY_MATRIX.md) for the schema revision, exact paths, synthetic tag results and WhatsApp contract gates.
