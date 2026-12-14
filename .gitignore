@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local AutoCare configuration
+.env.*
+!.env.example
+*.pem
+*.key
