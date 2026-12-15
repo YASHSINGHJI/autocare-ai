@@ -16,6 +16,11 @@
     </div>
     <div class="workspace">
       <aside aria-label="Find a complaint">
+        <form id="staff-sign-in" hidden>
+          <label for="staff-token">Local staff token</label>
+          <input id="staff-token" type="password" required autocomplete="off" spellcheck="false">
+          <button type="submit">Connect to staff API</button>
+        </form>
         <section id="fixture-queue" hidden>
           <h2>Demo complaints</h2>
           <ul id="fixtures" class="queue"></ul>
@@ -28,7 +33,7 @@
         <section>
           <div class="section-heading">
             <h2>Pending escalations</h2>
-            <button id="refresh" type="button" class="quiet">Refresh</button>
+            <button id="refresh" type="button" class="quiet" hidden>Refresh</button>
           </div>
           <p id="queue-status" role="status">Loading escalations…</p>
           <ul id="escalations" class="queue"></ul>

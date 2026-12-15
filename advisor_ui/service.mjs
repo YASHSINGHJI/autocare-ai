@@ -20,12 +20,13 @@ function requestError(status, resource) {
   return Object.assign(new Error('Advisor request failed'), { status, resource });
 }
 
-export function createApiGateway(fetchRequest = globalThis.fetch) {
+export function createApiGateway(fetchRequest = globalThis.fetch, { staffToken } = {}) {
   const inFlightKeys = new Map();
 
   async function request(path, payload) {
     const headers = new Headers({ Accept: 'application/json' });
-    const options = { method: 'GET', credentials: 'same-origin', headers, redirect: 'error' };
+    const options = { method: 'GET', credentials: staffToken ? 'omit' : 'same-origin', headers, redirect: 'error' };
+    if (staffToken) headers.set('Authorization', 'Bearer ' + staffToken);
     const signature = payload && JSON.stringify([path, payload]);
     if (signature) {
       if (!inFlightKeys.has(signature)) inFlightKeys.set(signature, crypto.randomUUID());
@@ -34,7 +35,8 @@ export function createApiGateway(fetchRequest = globalThis.fetch) {
       options.method = 'POST';
       options.body = JSON.stringify(payload);
     }
-    const response = await fetchRequest(path, options);
+    const url = staffToken ? 'http://127.0.0.1:8000' + path : path;
+    const response = await fetchRequest(url, options);
     if (!response.ok) {
       if (signature && response.status < 500) inFlightKeys.delete(signature);
       const resource = path === '/v1/handoffs?status=PENDING' ? 'queue' : 'complaint';

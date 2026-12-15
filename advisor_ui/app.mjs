@@ -1,7 +1,7 @@
 import { appointmentStatus, createApiGateway, createFixtureGateway, validComplaintId } from './service.mjs';
 
 const fixtureMode = new URLSearchParams(location.search).get('mode') !== 'api';
-const gateway = fixtureMode ? createFixtureGateway() : createApiGateway();
+let gateway = fixtureMode ? createFixtureGateway() : null;
 const byId = id => document.getElementById(id);
 const labels = { en: 'English', hi: 'Hindi / Hinglish' };
 let selected = null;
@@ -41,14 +41,17 @@ function queueRow(item, subtitle) {
 }
 
 function render() {
-  byId('fixtures').replaceChildren(...(gateway.cases ?? []).map(item =>
+  byId('staff-sign-in').hidden = fixtureMode || Boolean(gateway);
+  byId('lookup').hidden = fixtureMode || !gateway;
+  byId('refresh').hidden = !gateway;
+  byId('fixtures').replaceChildren(...(gateway?.cases ?? []).map(item =>
     queueRow({ id: item.id, title: item.customer }, item.vehicle)));
   byId('escalations').replaceChildren(...pending.map(item =>
     queueRow({ id: item.case.id, title: item.case.customer ?? (readable(item.reason) || item.case.id) },
       labels[item.language] ?? item.language)));
   byId('queue-status').textContent = queueAvailable
     ? (pending.length ? '' : 'No pending escalations.')
-    : 'Escalation queue unavailable.';
+    : gateway ? 'Escalation queue unavailable.' : 'Connect to load pending escalations.';
   byId('empty').hidden = Boolean(selected);
   byId('details').hidden = !selected;
   if (!selected) return;
@@ -133,6 +136,13 @@ async function run(operation) {
   try {
     await operation();
   } catch (error) {
+    if (!fixtureMode && (error.status === 401 || error.status === 403)) {
+      gateway = null;
+      selected = null;
+      pending = [];
+      queueAvailable = false;
+      byId('summary').value = '';
+    }
     if (error.status === 409) {
       try {
         await refresh();
@@ -150,9 +160,24 @@ async function run(operation) {
 
 byId('mode').textContent = fixtureMode
   ? 'Development fixtures · Synthetic records and actions reset on reload.'
-  : 'Staff API · Uses the authenticated staff session on this origin.';
+  : 'Staff API · Reload this page to end local staff access.';
 byId('fixture-queue').hidden = !fixtureMode;
-byId('lookup').hidden = fixtureMode;
+byId('staff-sign-in').addEventListener('submit', event => {
+  event.preventDefault();
+  const input = byId('staff-token');
+  const token = input.value.trim();
+  input.value = '';
+  if (!token) return;
+  run(async () => {
+    gateway = createApiGateway(globalThis.fetch, { staffToken: token });
+    try {
+      await refreshQueue();
+    } catch (error) {
+      gateway = null;
+      throw error;
+    }
+  });
+});
 byId('lookup').addEventListener('submit', event => {
   event.preventDefault();
   const id = byId('complaint-id').value.trim().toLowerCase();
@@ -201,7 +226,12 @@ byId('acknowledge').addEventListener('click', () => {
   });
 });
 
-run(async () => {
-  await refreshQueue();
-  if (fixtureMode) await openCase(gateway.cases[0].id);
-});
+if (fixtureMode) {
+  run(async () => {
+    await refreshQueue();
+    await openCase(gateway.cases[0].id);
+  });
+} else {
+  render();
+  setBusy(false);
+}

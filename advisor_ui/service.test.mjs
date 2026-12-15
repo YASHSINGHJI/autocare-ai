@@ -68,3 +68,16 @@ test('renders unknown live appointment status without guessing an escalated book
   assert.equal(appointmentStatus({ state: 'BOOKED', appointment_id: 'id' }), 'Booked');
   assert.equal(appointmentStatus({ state: 'RECEIVED', appointment_id: null }), 'No appointment');
 });
+
+test('targets the loopback staff API with a bearer credential and no cookies', async () => {
+  const calls = [];
+  const gateway = createApiGateway(async (url, options) => {
+    calls.push({ url, options });
+    return Response.json([]);
+  }, { staffToken: 'synthetic-unit-test-token' });
+  await gateway.pending();
+  assert.equal(calls[0].url, 'http://127.0.0.1:8000/v1/handoffs?status=PENDING');
+  assert.equal(calls[0].options.headers.get('Authorization'), 'Bearer synthetic-unit-test-token');
+  assert.equal(calls[0].options.credentials, 'omit');
+  assert.equal(calls[0].options.redirect, 'error');
+});

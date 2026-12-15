@@ -13,11 +13,19 @@ Open [the local service desk](http://127.0.0.1:8765/). It uses synthetic records
 
 ## Staff API
 
-Serve this UI on the same origin as a separately authenticated staff API and open it with `?mode=api`. The browser uses the existing same-origin staff session. Staff sign-in and serving the UI alongside the API still need integration. The UI includes no embedded staff credentials.
+Use the local staff API from backend commit `a09ab82` or later. With Docker Desktop running, start from the backend worktree and use its existing virtual environment. Follow **Staff API with PostgreSQL** in the backend README to prepare distinct tokens for two synthetic customers and a staff advisor before starting the API.
 
-The [approved HTTP contract](../API_CONTRACTS.md) supports complaint lookup by UUID, pending handoffs, service completion and acknowledgement. The UI sends the current case version and an idempotency key for each mutation. A conflict refreshes the case and queue for review. An API error is shown in the UI and fixture data stays disabled.
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File backend/start-local.ps1 -Port 8000 -CopyStaffToken
+```
 
-The API lookup loads one case by UUID. Appointment display uses the case's appointment ID and lifecycle state, and uses pending handoff appointment context when available. A general complaint list, detailed booking lookup and complaint history are fixture views until the contract provides corresponding read endpoints. The pending-queue adapter expects an array with a nested `case` and optional `appointment` context. Check that JSON shape when the backend is available.
+Serve the advisor UI on port 8765 using the command above and open [the live service desk](http://127.0.0.1:8765/?mode=api). Paste the local staff token and select **Connect to staff API**. The page keeps it in memory until reload and sends it only to the loopback API on port 8000. Clear the clipboard after pasting.
+
+1. In the [backend Swagger UI](http://127.0.0.1:8000/docs), use synthetic customer credentials to create, classify and book a complaint. Authorize as staff and check in its booked appointment.
+2. In the service desk, open that complaint by UUID, enter a summary and select **Mark service complete**. Expect **Awaiting confirmation** and **Completed**.
+3. With a second synthetic customer, create a complaint and classify it with a safety flag. Refresh the service desk, select the pending case and choose **Acknowledge case**. The case remains **Escalated** and leaves the pending queue. Refresh again to read the queue from the backend.
+
+The [approved HTTP contract](../API_CONTRACTS.md) supplies complaint lookup, pending handoffs, service completion and acknowledgement. The UI sends the current case version and an idempotency key for each mutation. A conflict refreshes the case and queue for review. Live appointment display uses the case lifecycle and available handoff context. Complaint history is available in fixture mode.
 
 ## Verification
 
@@ -30,6 +38,4 @@ git diff --check origin/main...HEAD
 git show --name-status --oneline HEAD
 ```
 
-The branch was already current with `origin/main` and had no merge conflicts. All five advisor tests passed. The browser rehearsal exercised service completion, appointment status, complaint history, the pending escalation list and acknowledgement. The staff API request test uses a stand-in HTTP response. Live staff authentication and persistence remain unverified.
-
-This change adds `index.html`, `advisor.css`, `app.mjs`, `service.mjs`, `service.test.mjs` and this guide under `advisor_ui/`.
+The Node tests cover fixture behavior, staff request paths and credentials, and the command headers and payloads.
