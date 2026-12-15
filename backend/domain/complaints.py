@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
-from backend.api.schemas import BookAppointment, Case, ClassifyComplaint, CreateComplaint
+from backend.api.schemas import BookAppointment, Case, ClassifyComplaint, Command, CreateComplaint
 from backend.domain.errors import Problem
 from backend.domain.rules import classify
 from backend.persistence.models import (
@@ -30,6 +30,15 @@ def case_view(db: Session, case: Complaint) -> Case:
         appointment_id = db.scalar(
             select(Appointment.id).where(Appointment.complaint_id == case.id, text(OCCUPIED))
         )
+    if case.state in {"AWAITING_CONFIRMATION", "CLOSED"}:
+        appointment_id = db.scalar(
+            select(Appointment.id).where(Appointment.complaint_id == case.id, Appointment.status == "COMPLETED")
+            .order_by(Appointment.completed_at.desc().nulls_last(), Appointment.id).limit(1)
+        )
+    return case_response(case, appointment_id)
+
+
+def case_response(case: Complaint, appointment_id: UUID | None) -> Case:
     return Case(id=case.id, state=case.state, version=case.version,
                 workflow_revision=case.workflow_revision, language=case.language,
                 appointment_id=appointment_id)
@@ -74,8 +83,7 @@ def execute(
     command: CreateComplaint | ClassifyComplaint | BookAppointment, case_id: UUID | None = None,
 ) -> tuple[Case, int]:
     scope = f"contact:{contact_id}"
-    payload = json.dumps(["POST", path, command.model_dump(mode="json")], sort_keys=True, separators=(",", ":"))
-    digest = hashlib.sha256(payload.encode()).hexdigest()
+    digest = request_hash(path, command)
 
     with db.begin():
         contact = db.get(Contact, contact_id, with_for_update=True)
@@ -92,11 +100,9 @@ def execute(
             if command.prior_complaint_id:
                 owned_case(db, contact_id, command.prior_complaint_id)
 
-        receipt = db.scalar(select(Receipt).where(Receipt.principal_scope == scope, Receipt.key == key))
-        if receipt is not None:
-            if receipt.request_hash != digest:
-                raise Problem(409, "key_reused", "This key was used for a different request.")
-            return Case.model_validate(receipt.response_body), receipt.response_status
+        replay = replay_receipt(db, scope, key, digest)
+        if replay is not None:
+            return replay
 
         now = datetime.now(UTC)
         old_state = case.state if case else None
@@ -130,10 +136,7 @@ def execute(
                 if reason:
                     event = "escalate"
                     case.workflow_revision += 1
-                    db.execute(update(OutboxJob).where(
-                        OutboxJob.complaint_id == case.id,
-                        OutboxJob.status.in_(["READY", "RETRY", "CLAIMED"]),
-                    ).values(status="CANCELLED", updated_at=now))
+                    cancel_obsolete_jobs(db, case.id, now)
                     db.add(Handoff(complaint_id=case.id, prior_state=old_state,
                                    reason=reason, context_summary=case.summary))
             else:
@@ -143,21 +146,50 @@ def execute(
                 _book(db, case, command.slot_id, now)
             case.version += 1
 
-        contact.projection_generation += 1
-        db.flush()
-        result = case_view(db, case)
-        receipt = Receipt(
-            id=uuid4(), principal_scope=scope, key=key, request_hash=digest,
-            response_status=status, response_body=result.model_dump(mode="json"),
-        )
-        db.add(receipt)
-        db.add(OutboxJob(
-            complaint_id=case.id, kind="CRM_SYNC", workflow_revision=case.workflow_revision,
-            projection_generation=contact.projection_generation, due_at=now,
-        ))
-        db.flush()
-        db.add(CaseEvent(
-            complaint_id=case.id, receipt_id=receipt.id, version=case.version, from_state=old_state,
-            to_state=case.state, event=event, actor_ref=scope, reason=reason,
-        ))
+        result = record_change(db, contact, case, scope, key, digest, status, event, old_state, now, reason)
     return result, status
+
+
+def request_hash(path: str, command: Command) -> str:
+    payload = json.dumps(["POST", path, command.model_dump(mode="json")], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def replay_receipt(db: Session, scope: str, key: str, digest: str) -> tuple[Case, int] | None:
+    receipt = db.scalar(select(Receipt).where(Receipt.principal_scope == scope, Receipt.key == key))
+    if receipt is not None:
+        if receipt.request_hash != digest:
+            raise Problem(409, "key_reused", "This key was used for a different request.")
+        return Case.model_validate(receipt.response_body), receipt.response_status
+    return None
+
+
+def cancel_obsolete_jobs(db: Session, case_id: UUID, now: datetime) -> None:
+    db.execute(update(OutboxJob).where(
+        OutboxJob.complaint_id == case_id,
+        OutboxJob.status.in_(["READY", "RETRY", "CLAIMED"]),
+    ).values(status="CANCELLED", updated_at=now, lease_token=None, lease_owner=None, lease_until=None))
+
+
+def record_change(
+    db: Session, contact: Contact, case: Complaint, scope: str, key: str, digest: str,
+    status: int, event: str, old_state: str | None, now: datetime, reason: str | None = None,
+) -> Case:
+    contact.projection_generation += 1
+    db.flush()
+    result = case_view(db, case)
+    receipt = Receipt(
+        id=uuid4(), principal_scope=scope, key=key, request_hash=digest,
+        response_status=status, response_body=result.model_dump(mode="json"),
+    )
+    db.add(receipt)
+    db.add(OutboxJob(
+        complaint_id=case.id, kind="CRM_SYNC", workflow_revision=case.workflow_revision,
+        projection_generation=contact.projection_generation, due_at=now,
+    ))
+    db.flush()
+    db.add(CaseEvent(
+        complaint_id=case.id, receipt_id=receipt.id, version=case.version, from_state=old_state,
+        to_state=case.state, event=event, actor_ref=scope, reason=reason,
+    ))
+    return result

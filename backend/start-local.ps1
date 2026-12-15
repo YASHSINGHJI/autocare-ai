@@ -1,10 +1,14 @@
 param(
     [ValidateRange(1024, 65535)] [int] $Port = 8000,
     [switch] $CopyToken,
+    [switch] $CopyStaffToken,
     [switch] $RunTests
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CopyToken -and $CopyStaffToken) {
+    throw 'Choose one credential to copy.'
+}
 $repo = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $repo '.venv/Scripts/python.exe'
 if (!(Test-Path -LiteralPath $python)) {
@@ -21,7 +25,8 @@ $container = 'autocare-local-' + [Guid]::NewGuid().ToString('N').Substring(0, 12
 $adminPassword = [Guid]::NewGuid().ToString('N')
 $runtimePassword = [Guid]::NewGuid().ToString('N')
 $previous = @{}
-foreach ($variable in @('POSTGRES_PASSWORD', 'DATABASE_URL', 'AUTOCARE_LOCAL_TOKEN', 'AUTOCARE_RUN_POSTGRES_TESTS')) {
+foreach ($variable in @('POSTGRES_PASSWORD', 'DATABASE_URL', 'AUTOCARE_LOCAL_TOKEN',
+        'AUTOCARE_LOCAL_STAFF_TOKEN', 'AUTOCARE_RUN_POSTGRES_TESTS')) {
     $previous[$variable] = [Environment]::GetEnvironmentVariable($variable, 'Process')
 }
 
@@ -54,13 +59,17 @@ try {
     Assert-Exit 'Applying migrations'
     & $python -m alembic -c migrations/alembic.ini check
     Assert-Exit 'Checking migrations'
-    & $python -m backend.persistence.fixtures
-    Assert-Exit 'Loading synthetic fixtures'
     if ($RunTests) {
         $env:AUTOCARE_RUN_POSTGRES_TESTS = '1'
         & $python -m pytest -q backend
         Assert-Exit 'Running backend tests'
+        # This container is new for each launch. Clear test rows before seeding the demo.
+        $resetTestRows = 'SET client_min_messages TO warning; TRUNCATE autocare.contact_link, autocare.slot, autocare.command_receipt CASCADE;'
+        docker exec $container psql -q -X -U postgres -d autocare_local -v ON_ERROR_STOP=1 -c $resetTestRows
+        Assert-Exit 'Clearing disposable test data'
     }
+    & $python -m backend.persistence.fixtures
+    Assert-Exit 'Loading synthetic fixtures'
 
     @"
 CREATE ROLE autocare_app LOGIN PASSWORD '$runtimePassword';
@@ -69,8 +78,10 @@ GRANT SELECT, UPDATE ON autocare.contact_link TO autocare_app;
 GRANT SELECT ON autocare.vehicle TO autocare_app;
 GRANT SELECT, UPDATE ON autocare.slot TO autocare_app;
 GRANT SELECT, INSERT, UPDATE ON autocare.complaint TO autocare_app;
-GRANT SELECT, INSERT ON autocare.appointment, autocare.command_receipt,
-    autocare.case_event, autocare.handoff TO autocare_app;
+GRANT SELECT, INSERT ON autocare.command_receipt, autocare.case_event TO autocare_app;
+GRANT SELECT, INSERT ON autocare.appointment, autocare.handoff TO autocare_app;
+GRANT UPDATE (status, completed_at) ON autocare.appointment TO autocare_app;
+GRANT UPDATE (status, advisor_ref, acknowledged_at) ON autocare.handoff TO autocare_app;
 GRANT SELECT, INSERT, UPDATE ON autocare.outbox_job TO autocare_app;
 "@ | docker exec -i $container psql -U postgres -d autocare_local -v ON_ERROR_STOP=1 | Out-Null
     Assert-Exit 'Provisioning the local application role'
@@ -78,6 +89,12 @@ GRANT SELECT, INSERT, UPDATE ON autocare.outbox_job TO autocare_app;
     $env:DATABASE_URL = "postgresql+psycopg://autocare_app:${runtimePassword}@127.0.0.1:${pgPort}/autocare_local"
     if (!$env:AUTOCARE_LOCAL_TOKEN) {
         $env:AUTOCARE_LOCAL_TOKEN = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
+    }
+    if (!$env:AUTOCARE_LOCAL_STAFF_TOKEN) {
+        $env:AUTOCARE_LOCAL_STAFF_TOKEN = [Guid]::NewGuid().ToString('N') + [Guid]::NewGuid().ToString('N')
+    }
+    if ($CopyStaffToken) {
+        Set-Clipboard -Value $env:AUTOCARE_LOCAL_STAFF_TOKEN
     }
     if ($CopyToken) {
         Set-Clipboard -Value $env:AUTOCARE_LOCAL_TOKEN

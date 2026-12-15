@@ -140,3 +140,105 @@ def test_concurrent_booking_commits_one_appointment_and_one_reminder(postgres):
         assert db.scalar(select(func.count()).select_from(CaseEvent).where(
             CaseEvent.complaint_id == losing_case.id
         )) == 2
+
+def test_staff_service_and_handoff(postgres, monkeypatch):
+    from backend import local
+
+    customer_token, second_token, staff_token = (uuid4().hex for _ in range(3))
+    monkeypatch.setenv("AUTOCARE_LOCAL_TOKEN", customer_token)
+    monkeypatch.setenv("AUTOCARE_LOCAL_SECOND_TOKEN", second_token)
+    monkeypatch.setenv("AUTOCARE_LOCAL_STAFF_TOKEN", staff_token)
+    customer, second, staff = [
+        {"Authorization": f"Bearer {token}"} for token in (customer_token, second_token, staff_token)
+    ]
+    contacts = (uuid4(), uuid4())
+    vehicles = (uuid4(), uuid4())
+    monkeypatch.setattr(local, "CONTACTS", contacts)
+    slot_id = uuid4()
+    now = datetime.now(UTC)
+    starts = (now + timedelta(days=2)).replace(minute=0, second=0, microsecond=0)
+    with Session(postgres) as db, db.begin():
+        for contact, vehicle in zip(contacts, vehicles, strict=True):
+            db.add(Contact(id=contact, kipps_contact_id=f"test-{contact}"))
+            db.flush()
+            db.add(Vehicle(id=vehicle, contact_id=contact, display_label="Synthetic staff test vehicle"))
+        db.add(Slot(id=slot_id, service_resource=f"test-{slot_id}", starts_at=starts,
+                    ends_at=starts + timedelta(minutes=30)))
+
+    with TestClient(local.create_local_app(), client=("127.0.0.1", 50000)) as client:
+        queue = "/v1/handoffs?status=PENDING"
+        assert client.get(queue).status_code == 401
+        assert client.get(queue, headers=customer).status_code == 403
+        assert create(client, str(vehicles[0]), staff).status_code == 403
+        case_id = create(client, str(vehicles[0]), customer).json()["id"]
+        path = f"/v1/complaints/{case_id}"
+        assert client.get(path, headers=staff).json()["state"] == "RECEIVED"
+        assert client.get(path, headers=second).status_code == 404
+        assert classify(client, case_id, customer).status_code == 200
+        booked = command(client, path + "/book", customer, "book", {
+            "slot_id": str(slot_id), "expected_version": 2,
+        }).json()
+        appointment = booked["appointment_id"]
+        body = {"appointment_id": appointment, "expected_version": 3}
+        assert command(client, path + "/check-in", customer, "in", body).status_code == 403
+        assert command(client, path + "/complete-service", staff, "complete", {
+            **body, "summary": "Synthetic repair",
+        }).json()["code"] == "invalid_transition"
+        assert command(client, path + "/check-in", staff, "in", {
+            **body, "appointment_id": str(uuid4()),
+        }).status_code == 404
+        checked_in = command(client, path + "/check-in", staff, "in", body)
+        assert checked_in.status_code == 200
+        assert checked_in.json()["state"] == "IN_SERVICE"
+        before_completion = datetime.now(UTC)
+        completion = {**body, "expected_version": 4, "summary": "Synthetic repair"}
+        assert command(client, path + "/complete-service", customer, "complete", completion).status_code == 403
+        assert command(client, path + "/complete-service", staff, "complete", {
+            **completion, "summary": " ",
+        }).status_code == 422
+
+        gate = Barrier(2)
+
+        def complete(_):
+            gate.wait(timeout=5)
+            return command(client, path + "/complete-service", staff, "complete", completion)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            completed, replay = pool.map(complete, range(2))
+        assert completed.status_code == replay.status_code == 200
+        assert completed.json() == replay.json() == client.get(path, headers=staff).json()
+        assert completed.json()["state"] == "AWAITING_CONFIRMATION"
+        assert completed.json()["appointment_id"] == appointment
+        assert command(client, path + "/complete-service", staff, "complete", {
+            **completion, "summary": "Changed",
+        }).json()["code"] == "key_reused"
+        assert command(client, path + "/complete-service", staff, "new", completion).json()["code"] == "stale_version"
+
+        escalated_id = create(client, str(vehicles[1]), second).json()["id"]
+        assert classify(client, escalated_id, second, safety=True).status_code == 200
+        handoff = next(item for item in client.get(queue, headers=staff).json()
+                       if item["case"]["id"] == escalated_id)
+        assert (handoff["language"], handoff["reason"], handoff["appointment"]) == ("en", "safety", None)
+        ack_path = f"/v1/complaints/{escalated_id}/acknowledge"
+        ack_body = {"expected_version": 2}
+        assert command(client, ack_path, second, "ack", ack_body).status_code == 403
+        assert command(client, ack_path, staff, "complete", ack_body).json()["code"] == "key_reused"
+        ack = command(client, ack_path, staff, "ack", ack_body)
+        assert ack.status_code == 200
+        assert (ack.json()["state"], ack.json()["version"], ack.json()["workflow_revision"]) == ("ESCALATED", 3, 1)
+        assert command(client, ack_path, staff, "ack", ack_body).json() == ack.json()
+        assert command(client, ack_path, staff, "new-ack", {"expected_version": 3}).json()["code"] == "invalid_transition"
+        assert all(item["case"]["id"] != escalated_id for item in client.get(queue, headers=staff).json())
+
+    with Session(postgres) as db:
+        case = db.get(Complaint, UUID(case_id))
+        record = db.get(Appointment, UUID(appointment))
+        jobs = db.scalars(select(OutboxJob).where(OutboxJob.appointment_id == record.id)).all()
+        followup = next(job for job in jobs if job.kind == "CONFIRM")
+        assert (case.summary, case.workflow_revision, record.status) == ("Synthetic repair", 3, "COMPLETED")
+        assert before_completion <= record.completed_at == followup.due_at
+        assert (followup.status, followup.workflow_revision) == ("READY", 3)
+        assert sorted((job.kind, job.status) for job in jobs) == [("CONFIRM", "READY"), ("REMIND", "CANCELLED")]
+        persisted = db.scalar(select(Handoff).where(Handoff.complaint_id == UUID(escalated_id)))
+        assert (persisted.status, persisted.native_status) == ("ACKNOWLEDGED", "UNVERIFIED")
+        assert persisted.advisor_ref and persisted.acknowledged_at

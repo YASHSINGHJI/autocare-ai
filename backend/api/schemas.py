@@ -51,3 +51,23 @@ class SlotView(BaseModel):
     @field_serializer("starts_at", "ends_at", when_used="json")
     def as_utc(self, value: datetime) -> str:
         return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+class CheckIn(Versioned):
+    appointment_id: UUID
+
+
+class CompleteService(CheckIn):
+    summary: Description
+
+
+class AppointmentContext(SlotView):
+    status: Literal["BOOKED", "IN_SERVICE", "COMPLETED"]
+
+
+class PendingHandoff(BaseModel):
+    case: Case
+    language: str
+    reason: str
+    summary: str
+    appointment: AppointmentContext | None
