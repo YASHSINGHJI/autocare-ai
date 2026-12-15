@@ -20,6 +20,6 @@ FastAPI and PostgreSQL own complaint and appointment state. Kipps WhatsApp Agent
 ## Sections to complete before submission
 
 1. **Quick start and configuration.** Add tested local setup, migrations, demo fixture loading, health check and worker commands when merged.
-2. **API examples.** Document representative requests and responses once the agent-facing contract is approved.
+2. **API examples.** Add representative requests and responses once the merged commands are runnable. Customer-scoped WhatsApp examples require verified sender binding.
 3. **Deployment and demo.** Add tested deployment steps, the recording and the evidence for both follow-up deliveries, CRM synchronization and escalation.
 4. **Scope and limitations.** Identify live integration coverage and label any simulated or unverified steps.

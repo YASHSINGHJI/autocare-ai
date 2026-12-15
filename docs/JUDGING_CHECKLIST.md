@@ -5,7 +5,7 @@ Evidence targets for AutoCare AI's Support track, mapped to the [official Kipps 
 | Published criterion | Evidence to show |
 |---|---|
 | Clear problem | Open with the customer who has to chase a workshop after a repair. Show how one tracked complaint spans intake, service and the customer’s verdict. |
-| Workflow depth and logic | Show the saved complaint, committed appointment and two automated follow-ups. Demonstrate the explicit customer decision that closes the case or reopens it. |
+| Workflow depth and logic | Show the saved complaint, committed appointment and two automated follow-ups. Show how the customer’s reply closes the case or reopens and escalates it automatically. |
 | WhatsApp-native experience | Record the booking and follow-up replies inside the Kipps WhatsApp Agent. Use the Hindi/Hinglish journey to show multilingual support where demonstrated. |
 | Technical feasibility | Trace state changes to FastAPI and PostgreSQL and show the Kipps Contacts read-back. Explain how the worker handles follow-up timing and ambiguous delivery. |
 | Escalation design | Show the persistent issue, advisor context, follow-up suppression and acknowledgement. Credit native handoff only once independently captured. |

@@ -9,7 +9,7 @@ Escalated cases                DEMO-C02 · White compact SUV
 --------------------------     ------------------------------
 DEMO-C02  Pending pickup       Escalated · Pending pickup
 Blower still cuts out          Blower still cuts out after service
-Hindi / Hinglish               Customer asked for an advisor
+Hindi / Hinglish               Issue unresolved after service
 
                                Appointment
                                Completed · Cabin blower inspection
