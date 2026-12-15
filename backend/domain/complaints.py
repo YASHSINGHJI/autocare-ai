@@ -1,0 +1,163 @@
+import hashlib
+import json
+from datetime import UTC, date, datetime, time, timedelta
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select, text, update
+from sqlalchemy.orm import Session
+
+from backend.api.schemas import BookAppointment, Case, ClassifyComplaint, CreateComplaint
+from backend.domain.errors import Problem
+from backend.domain.rules import classify
+from backend.persistence.models import (
+    ACTIVE_CASE, OCCUPIED, Appointment, CaseEvent, Complaint, Contact, Handoff,
+    OutboxJob, Receipt, Slot, Vehicle,
+)
+
+
+def owned_case(db: Session, contact_id: UUID, case_id: UUID, *, lock: bool = False) -> Complaint:
+    query = select(Complaint).where(Complaint.id == case_id, Complaint.contact_id == contact_id)
+    case = db.scalar(query.with_for_update() if lock else query)
+    if case is None:
+        raise Problem(404, "not_found", "Complaint not found.")
+    return case
+
+
+def case_view(db: Session, case: Complaint) -> Case:
+    appointment_id = None
+    if case.state in {"BOOKED", "IN_SERVICE"}:
+        appointment_id = db.scalar(
+            select(Appointment.id).where(Appointment.complaint_id == case.id, text(OCCUPIED))
+        )
+    return Case(id=case.id, state=case.state, version=case.version,
+                workflow_revision=case.workflow_revision, language=case.language,
+                appointment_id=appointment_id)
+
+
+def available_slots(db: Session, contact_id: UUID, case_id: UUID, day: date, zone: ZoneInfo):
+    case = owned_case(db, contact_id, case_id)
+    if case.state != "CLASSIFIED":
+        return []
+    start = datetime.combine(day, time.min, zone)
+    end = datetime.combine(day + timedelta(days=1), time.min, zone)
+    occupancy = select(Appointment.id).where(Appointment.slot_id == Slot.id, text(OCCUPIED))
+    return db.scalars(select(Slot).where(
+        Slot.starts_at >= start,
+        Slot.starts_at < end,
+        Slot.starts_at > datetime.now(UTC),
+        ~occupancy.exists(),
+    ).order_by(Slot.starts_at, Slot.id)).all()
+
+
+def _book(db: Session, case: Complaint, slot_id: UUID, now: datetime) -> None:
+    slot = db.get(Slot, slot_id, with_for_update=True)
+    if slot is None:
+        raise Problem(404, "not_found", "Slot not found.")
+    now = max(now, datetime.now(UTC))
+    occupied = db.scalar(select(Appointment.id).where(Appointment.slot_id == slot.id, text(OCCUPIED)))
+    if occupied or slot.starts_at <= now:
+        raise Problem(409, "slot_taken", "Slot is no longer available.")
+    appointment = Appointment(id=uuid4(), complaint_id=case.id, slot_id=slot.id, status="BOOKED")
+    db.add(appointment)
+    db.flush()
+    case.state = "BOOKED"
+    case.workflow_revision += 1
+    db.add(OutboxJob(
+        complaint_id=case.id, appointment_id=appointment.id, kind="REMIND",
+        workflow_revision=case.workflow_revision, due_at=max(now, slot.starts_at - timedelta(days=1)),
+    ))
+
+
+def execute(
+    db: Session, contact_id: UUID, key: str, path: str,
+    command: CreateComplaint | ClassifyComplaint | BookAppointment, case_id: UUID | None = None,
+) -> tuple[Case, int]:
+    scope = f"contact:{contact_id}"
+    payload = json.dumps(["POST", path, command.model_dump(mode="json")], sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(payload.encode()).hexdigest()
+
+    with db.begin():
+        contact = db.get(Contact, contact_id, with_for_update=True)
+        if contact is None:
+            raise Problem(403, "unbound_principal", "Contact binding unavailable.")
+
+        case = owned_case(db, contact_id, case_id, lock=True) if case_id else None
+        if isinstance(command, CreateComplaint):
+            vehicle = db.scalar(select(Vehicle.id).where(
+                Vehicle.id == command.vehicle_id, Vehicle.contact_id == contact_id,
+            ))
+            if vehicle is None:
+                raise Problem(404, "not_found", "Vehicle not found.")
+            if command.prior_complaint_id:
+                owned_case(db, contact_id, command.prior_complaint_id)
+
+        receipt = db.scalar(select(Receipt).where(Receipt.principal_scope == scope, Receipt.key == key))
+        if receipt is not None:
+            if receipt.request_hash != digest:
+                raise Problem(409, "key_reused", "This key was used for a different request.")
+            return Case.model_validate(receipt.response_body), receipt.response_status
+
+        now = datetime.now(UTC)
+        old_state = case.state if case else None
+        reason = None
+        status = 200
+        if isinstance(command, CreateComplaint):
+            active_id = db.scalar(select(Complaint.id).where(Complaint.contact_id == contact_id, text(ACTIVE_CASE)))
+            if active_id:
+                raise Problem(409, "active_case_exists", f"Active complaint: {active_id}")
+            case = Complaint(
+                contact_id=contact_id, vehicle_id=command.vehicle_id,
+                prior_complaint_id=command.prior_complaint_id, description=command.description,
+                summary=command.description, language=command.language, state="RECEIVED",
+                version=1, workflow_revision=0,
+            )
+            db.add(case)
+            event, status = "save", 201
+        else:
+            if case.version != command.expected_version:
+                raise Problem(409, "stale_version", "Refresh the complaint before trying again.")
+            if isinstance(command, ClassifyComplaint):
+                if case.state not in {"RECEIVED", "REOPENED"}:
+                    raise Problem(409, "invalid_transition", "This complaint cannot be classified.")
+                case.category = command.category
+                case.safety_flag = command.safety_flag
+                assessment = command.assessment
+                if case.language.lower().split("-")[0] not in {"en", "hi"}:
+                    assessment = "uncertain"
+                case.state, reason = classify(assessment, case.safety_flag)
+                event = "classify"
+                if reason:
+                    event = "escalate"
+                    case.workflow_revision += 1
+                    db.execute(update(OutboxJob).where(
+                        OutboxJob.complaint_id == case.id,
+                        OutboxJob.status.in_(["READY", "RETRY", "CLAIMED"]),
+                    ).values(status="CANCELLED", updated_at=now))
+                    db.add(Handoff(complaint_id=case.id, prior_state=old_state,
+                                   reason=reason, context_summary=case.summary))
+            else:
+                if case.state != "CLASSIFIED":
+                    raise Problem(409, "invalid_transition", "Classify the complaint before booking.")
+                event = "book"
+                _book(db, case, command.slot_id, now)
+            case.version += 1
+
+        contact.projection_generation += 1
+        db.flush()
+        result = case_view(db, case)
+        receipt = Receipt(
+            id=uuid4(), principal_scope=scope, key=key, request_hash=digest,
+            response_status=status, response_body=result.model_dump(mode="json"),
+        )
+        db.add(receipt)
+        db.add(OutboxJob(
+            complaint_id=case.id, kind="CRM_SYNC", workflow_revision=case.workflow_revision,
+            projection_generation=contact.projection_generation, due_at=now,
+        ))
+        db.flush()
+        db.add(CaseEvent(
+            complaint_id=case.id, receipt_id=receipt.id, version=case.version, from_state=old_state,
+            to_state=case.state, event=event, actor_ref=scope, reason=reason,
+        ))
+    return result, status
