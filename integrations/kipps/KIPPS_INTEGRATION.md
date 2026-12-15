@@ -18,3 +18,23 @@ Webhook signatures, stable event IDs, rate limits, provider retry guarantees and
 Use the tenant developer key server-side as `Authorization: Api-Key <key>`. GET on the custom-fields collection returned 401 without credentials and 200 using this format. This checks calls into Contacts. The WhatsApp Agent needs a separate credential for calls to AutoCare. [Developer API key guide](https://docs.kipps.ai/developer-api)
 
 See the [Sprint 1 capability matrix](CAPABILITY_MATRIX.md) for the schema revision, exact paths, synthetic tag results and WhatsApp contract gates.
+
+## Running the Contacts client
+
+From the repository root, import `KippsClient` from `integrations.kipps.client`. Supply the tenant key through the process environment (`KIPPS_API_KEY`) or a secret manager at construction. Python's standard library handles HTTPS. Each connection uses a 10-second socket timeout by default. Reads make up to three attempts on transient errors, respecting Retry-After up to five seconds. Longer waits are returned to the caller. Writes make one attempt. If KippsError.ambiguous is true, reconcile before attempting another write.
+
+On 15 December 2026 the new client passed all six live checks against the hackathon tenant, including contact surname and tag name readback. Tests used a synthetic contact and tag. Each live run creates persistent fixtures. A phone collision may fail the run.
+
+```powershell
+Set-Location 'C:\Users\BIT\Desktop\autocare-nexus'
+python -B -m unittest integrations.kipps.test_client -v
+# With the tenant key already supplied securely to this process:
+python -B -m integrations.kipps.smoke
+```
+
+## Check trusted WhatsApp sender identity in the dashboard
+
+1. Open the test WhatsApp Agent's API function editor. Configure a fixed POST to a private HTTPS receiver you control. Use a dedicated inbound test credential. Configure a model argument for a claimed number. Have the receiver authenticate before processing and record only redacted field names, provenance and match results. The receiver must have no customer actions.
+2. Look for a platform-supplied sender or channel identifier independent of the function arguments. Record its documented source and how the receiver authenticates it. If the editor or request exposes only conversation arguments, record **unverified** and stop.
+3. Send a message from consenting test phone A claiming to be synthetic number B. Invoke the function. Repeat from test phone B claiming A. Compare the received trusted value with the actual sending account on each run. The claimed number must never replace that value. Dashboard preview alone cannot prove WhatsApp provenance.
+4. Remove the test credential and repeat. Expect rejection at the receiver. Restore the test configuration. Keep redacted captures showing the two matches and the rejection. If any check fails or provenance is unclear, leave customer-scoped agent calls disabled. Reply correlation and stable retry identity require separate evidence.
