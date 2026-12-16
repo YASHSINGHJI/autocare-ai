@@ -10,15 +10,17 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException
 
+from backend.api.demo_voice import router as demo_voice_router
 from backend.api.routes import router
 from backend.config import database_url, service_timezone
+from backend.domain.demo_auth import DemoAuth
 from backend.domain.errors import Problem
 from backend.persistence.database import make_engine
 
 logger = logging.getLogger("uvicorn.error")
 
 
-def create_app(bind_principal=None) -> FastAPI:
+def create_app(bind_principal=None, *, demo_auth: DemoAuth | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         url = database_url()
@@ -33,7 +35,9 @@ def create_app(bind_principal=None) -> FastAPI:
 
     app = FastAPI(title="AutoCare AI", version="1", lifespan=lifespan)
     app.state.bind_principal = bind_principal
+    app.state.demo_auth = demo_auth if demo_auth is not None else DemoAuth.from_environment()
     app.include_router(router)
+    app.include_router(demo_voice_router)
 
     @app.middleware("http")
     async def request_id(request: Request, call_next):

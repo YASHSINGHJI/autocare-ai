@@ -107,3 +107,18 @@ The worker checks current consent, workflow revision, appointment and handoff be
 Use a direct PostgreSQL connection or a session pooler so the advisory lock survives the
 commit before dispatch. Provider delivery reconciliation and live adapter registration are
 separate from this worker.
+
+## Controlled voice demo authentication
+
+For each synthetic contact already provisioned in PostgreSQL, generate a fixture with
+`python -m backend.provision_demo_pin CUSTOMER_ID CONTACT_UUID`. Enter a disposable random
+PIN at the hidden prompt. Combine the hash-only entries into one JSON object outside the
+repository and point `AUTOCARE_DEMO_PIN_FIXTURES` at that file. Set
+`AUTOCARE_DEMO_INTEGRATION_BEARER` from your secret store to a dedicated random integration
+credential. Run one API worker. A restart invalidates sessions and resets attempt counters.
+
+Send the integration bearer to `POST /agent/v1/authenticate` with JSON strings `customer_id`
+and `support_pin`. Send the same bearer and returned `session_token` to the demo context and
+slots functions. The backend resolves the contact from the session and scopes both reads to
+it. Disable access logs and request or response capture on the proxy and any diagnostic
+middleware. Retire synthetic fixtures and disposable credentials after the demo.

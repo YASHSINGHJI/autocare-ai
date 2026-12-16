@@ -17,11 +17,15 @@ from backend.domain.errors import Problem
 router = APIRouter(prefix="/v1")
 
 
-def session(request: Request):
+def open_session(request: Request) -> Session:
     engine = request.app.state.engine
     if engine is None:
         raise Problem(503, "database_unavailable", "Database unavailable.")
-    with Session(engine) as db:
+    return Session(engine)
+
+
+def session(request: Request):
+    with open_session(request) as db:
         yield db
 
 
