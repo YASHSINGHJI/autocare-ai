@@ -33,6 +33,15 @@ class BookAppointment(Versioned):
     slot_id: UUID
 
 
+class RescheduleAppointment(BookAppointment):
+    appointment_id: UUID
+
+
+class Resolution(Versioned):
+    appointment_id: UUID
+    outcome: Literal["resolved", "persists"]
+
+
 class Case(BaseModel):
     id: UUID
     state: str

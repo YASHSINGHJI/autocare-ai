@@ -7,7 +7,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
-from backend.api.schemas import BookAppointment, Case, ClassifyComplaint, Command, CreateComplaint
+from backend.api.schemas import (
+    BookAppointment, Case, ClassifyComplaint, Command, CreateComplaint, RescheduleAppointment, Resolution,
+)
 from backend.domain.errors import Problem
 from backend.domain.rules import classify
 from backend.persistence.models import (
@@ -59,15 +61,37 @@ def available_slots(db: Session, contact_id: UUID, case_id: UUID, day: date, zon
     ).order_by(Slot.starts_at, Slot.id)).all()
 
 
-def _book(db: Session, case: Complaint, slot_id: UUID, now: datetime) -> None:
-    slot = db.get(Slot, slot_id, with_for_update=True)
+def _appointment(db: Session, case: Complaint, appointment_id: UUID, status: str) -> Appointment:
+    appointment = db.scalar(select(Appointment).where(
+        Appointment.complaint_id == case.id, Appointment.id == appointment_id,
+    ).with_for_update())
+    if appointment is None:
+        raise Problem(404, "not_found", "Appointment not found.")
+    if appointment.status != status or case_view(db, case).appointment_id != appointment.id:
+        raise Problem(409, "invalid_transition", "This is not the current appointment for that action.")
+    return appointment
+
+
+def _book(
+    db: Session, case: Complaint, slot_id: UUID, now: datetime, previous: Appointment | None = None,
+) -> None:
+    slot_ids = {slot_id, previous.slot_id} if previous else {slot_id}
+    slots = db.scalars(select(Slot).where(Slot.id.in_(slot_ids)).order_by(Slot.id).with_for_update())
+    slot = next((item for item in list(slots) if item.id == slot_id), None)
     if slot is None:
         raise Problem(404, "not_found", "Slot not found.")
     now = max(now, datetime.now(UTC))
     occupied = db.scalar(select(Appointment.id).where(Appointment.slot_id == slot.id, text(OCCUPIED)))
     if occupied or slot.starts_at <= now:
         raise Problem(409, "slot_taken", "Slot is no longer available.")
-    appointment = Appointment(id=uuid4(), complaint_id=case.id, slot_id=slot.id, status="BOOKED")
+    if previous is not None:
+        previous.status = "SUPERSEDED"
+        db.flush()
+        cancel_obsolete_jobs(db, case.id, now)
+    appointment = Appointment(
+        id=uuid4(), complaint_id=case.id, slot_id=slot.id, status="BOOKED",
+        replaces_id=previous.id if previous else None,
+    )
     db.add(appointment)
     db.flush()
     case.state = "BOOKED"
@@ -78,9 +102,27 @@ def _book(db: Session, case: Complaint, slot_id: UUID, now: datetime) -> None:
     ))
 
 
+def _resolve(db: Session, case: Complaint, command: Resolution, now: datetime) -> tuple[str, str | None]:
+    if case.state != "AWAITING_CONFIRMATION":
+        raise Problem(409, "invalid_transition", "This complaint is not awaiting confirmation.")
+    _appointment(db, case, command.appointment_id, "COMPLETED")
+    cancel_obsolete_jobs(db, case.id, now)
+    case.workflow_revision += 1
+    if command.outcome == "resolved":
+        case.state = "CLOSED"
+        return "confirm", None
+    reason = "unresolved_post_service"
+    case.state = "ESCALATED"
+    case.workflow_revision += 1
+    case.version += 1
+    db.add(Handoff(complaint_id=case.id, prior_state="REOPENED", reason=reason, context_summary=case.summary))
+    return "escalate", reason
+
+
 def execute(
     db: Session, contact_id: UUID, key: str, path: str,
-    command: CreateComplaint | ClassifyComplaint | BookAppointment, case_id: UUID | None = None,
+    command: CreateComplaint | ClassifyComplaint | BookAppointment | Resolution,
+    case_id: UUID | None = None,
 ) -> tuple[Case, int]:
     scope = f"contact:{contact_id}"
     digest = request_hash(path, command)
@@ -139,6 +181,14 @@ def execute(
                     cancel_obsolete_jobs(db, case.id, now)
                     db.add(Handoff(complaint_id=case.id, prior_state=old_state,
                                    reason=reason, context_summary=case.summary))
+            elif isinstance(command, Resolution):
+                event, reason = _resolve(db, case, command, now)
+            elif isinstance(command, RescheduleAppointment):
+                if case.state != "BOOKED":
+                    raise Problem(409, "invalid_transition", "Only booked complaints can be rescheduled.")
+                previous = _appointment(db, case, command.appointment_id, "BOOKED")
+                _book(db, case, command.slot_id, now, previous)
+                event = "reschedule"
             else:
                 if case.state != "CLASSIFIED":
                     raise Problem(409, "invalid_transition", "Classify the complaint before booking.")
@@ -188,6 +238,12 @@ def record_change(
         projection_generation=contact.projection_generation, due_at=now,
     ))
     db.flush()
+    if reason == "unresolved_post_service":
+        db.add(CaseEvent(
+            complaint_id=case.id, receipt_id=receipt.id, version=case.version - 1,
+            from_state=old_state, to_state="REOPENED", event="reopen", actor_ref=scope, reason=reason,
+        ))
+        old_state = "REOPENED"
     db.add(CaseEvent(
         complaint_id=case.id, receipt_id=receipt.id, version=case.version, from_state=old_state,
         to_state=case.state, event=event, actor_ref=scope, reason=reason,

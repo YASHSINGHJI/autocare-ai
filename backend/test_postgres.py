@@ -242,3 +242,66 @@ def test_staff_service_and_handoff(postgres, monkeypatch):
         persisted = db.scalar(select(Handoff).where(Handoff.complaint_id == UUID(escalated_id)))
         assert (persisted.status, persisted.native_status) == ("ACKNOWLEDGED", "UNVERIFIED")
         assert persisted.advisor_ref and persisted.acknowledged_at
+
+@pytest.mark.parametrize("outcome, state", [("resolved", "CLOSED"), ("persists", "ESCALATED")])
+def test_replacement_booking_and_customer_resolution(postgres, outcome, state):
+    client, [(vehicle, auth), (_, other_auth)] = client_and_vehicles(postgres, 2)
+    slots = [uuid4() for _ in range(2)]
+    start = (datetime.now(UTC) + timedelta(hours=2)).replace(minute=0, second=0, microsecond=0)
+    with Session(postgres) as db, db.begin():
+        for slot in slots:
+            db.add(Slot(id=slot, service_resource=str(slot), starts_at=start,
+                        ends_at=start + timedelta(minutes=30)))
+    with client:
+        case_id = create(client, vehicle, auth).json()["id"]
+        path = f"/v1/complaints/{case_id}"
+        classify(client, case_id, auth)
+        booked = command(client, path + "/book", auth, "book", {
+            "slot_id": str(slots[0]), "expected_version": 2,
+        }).json()
+        old_id = booked["appointment_id"]
+        move = {"appointment_id": old_id, "slot_id": str(slots[1]), "expected_version": 3}
+        assert command(client, path + "/reschedule", other_auth, "move", move).status_code == 404
+        assert command(client, path + "/reschedule", auth, "move", {
+            **move, "slot_id": str(slots[0]),
+        }).json()["code"] == "slot_taken"
+        assert client.get(path, headers=auth).json() == booked
+        moved = command(client, path + "/reschedule", auth, "move", move)
+        assert moved.status_code == 200
+        assert command(client, path + "/reschedule", auth, "move", move).json() == moved.json()
+        replacement = UUID(moved.json()["appointment_id"])
+        assert str(replacement) != old_id
+
+        # Record accepted staff operations through the same domain entry point used by the API.
+        from backend.api.schemas import CheckIn, CompleteService
+        from backend.domain import staff
+
+        with Session(postgres) as db:
+            staff.execute(db, "synthetic", f"{case_id}-in", path + "/check-in",
+                          CheckIn(appointment_id=replacement, expected_version=4), UUID(case_id))
+            staff.execute(db, "synthetic", f"{case_id}-done", path + "/complete-service",
+                          CompleteService(appointment_id=replacement, expected_version=5,
+                                          summary="Synthetic repair"), UUID(case_id))
+        resolution = {"appointment_id": str(replacement), "outcome": outcome, "expected_version": 6}
+        assert command(client, path + "/resolution", auth, "resolution", {
+            **resolution, "appointment_id": old_id,
+        }).json()["code"] == "invalid_transition"
+        result = command(client, path + "/resolution", auth, "resolution", resolution)
+        assert result.status_code == 200 and result.json()["state"] == state
+        assert command(client, path + "/resolution", auth, "resolution", resolution).json() == result.json()
+
+    with Session(postgres) as db:
+        assert db.get(Appointment, UUID(old_id)).status == "SUPERSEDED"
+        assert db.get(Appointment, replacement).replaces_id == UUID(old_id)
+        jobs = db.scalars(select(OutboxJob).where(
+            OutboxJob.complaint_id == UUID(case_id), OutboxJob.kind.in_(["REMIND", "CONFIRM"]),
+        )).all()
+        assert len(jobs) == 3 and all(job.status == "CANCELLED" for job in jobs)
+        events = db.scalars(select(CaseEvent).where(CaseEvent.complaint_id == UUID(case_id))
+                            .order_by(CaseEvent.version)).all()
+        handoff = db.scalar(select(Handoff).where(Handoff.complaint_id == UUID(case_id)))
+        if outcome == "persists":
+            assert [event.to_state for event in events[-2:]] == ["REOPENED", "ESCALATED"]
+            assert (handoff.prior_state, handoff.reason) == ("REOPENED", "unresolved_post_service")
+        else:
+            assert events[-1].to_state == "CLOSED" and handoff is None

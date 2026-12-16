@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from backend.api.auth import Advisor, Caller, Customer, Staff
 from backend.api.schemas import (
     BookAppointment, Case, CheckIn, ClassifyComplaint, CompleteService, CreateComplaint,
-    PendingHandoff, SlotView, Versioned,
+    PendingHandoff, RescheduleAppointment, Resolution, SlotView, Versioned,
 )
 from backend.domain import complaints, staff
 from backend.domain.errors import Problem
@@ -55,6 +55,17 @@ def slots(complaint_id: UUID, date: Annotated[date, Query(lt=date.max)], request
 @router.post("/complaints/{id}/book")
 def book(id: UUID, body: BookAppointment, request: Request, contact: Customer, db: Database, key: Key) -> Case:
     # The adapter must establish confirmation before delegating this internal command.
+    return complaints.execute(db, contact, key, request.url.path, body, id)[0]
+
+
+@router.post("/complaints/{id}/reschedule")
+def reschedule(id: UUID, body: RescheduleAppointment, request: Request, contact: Customer,
+               db: Database, key: Key) -> Case:
+    return complaints.execute(db, contact, key, request.url.path, body, id)[0]
+
+
+@router.post("/complaints/{id}/resolution")
+def resolve(id: UUID, body: Resolution, request: Request, contact: Customer, db: Database, key: Key) -> Case:
     return complaints.execute(db, contact, key, request.url.path, body, id)[0]
 
 
