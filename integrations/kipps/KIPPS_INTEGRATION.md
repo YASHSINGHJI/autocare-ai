@@ -60,3 +60,45 @@ Contract a3c9d81 defines POST /agent/v1/authenticate. The adjacent voice_auth_re
 Provider transcript, audio and function-log suppression are unverified. The schema's writeOnly annotation does not suppress capture. Use disposable synthetic credentials and retire the fixture after rehearsal. Live function deployment, call-local propagation and the complaint-to-booking call remain unverified.
 
 Use voice_function_mapping.json as the operator mapping for the five backend functions. Configure each path against the deployed backend HTTPS origin. Keep the session token in private call-local state and take the action token from prepare. Booking requires independently attributable confirmation of the exact proposal. If the channel cannot supply it, leave the proposal pending for the advisor. Contacts sync follows complaint persistence through the backend. The mapping describes AutoCare configuration and has not been imported into Kipps.
+
+### Manual Voice Agent setup for the synthetic call
+
+In the demo Voice Agent, open Functions > Add Function > API Function five times. Use the names and descriptions below. Each URL is the public HTTPS gateway origin followed by the listed path. Set POST, Content-Type application/json and a fixed Authorization bearer header from the dedicated gateway secret on all five. Use no query parameters. Keep the Contacts developer key exclusively on the backend. These are manual editor values, not a Kipps import format.
+
+| Name and path | Function description to paste | JSON body attributes and sources | Success handling |
+|---|---|---|---|
+| authenticate · /agent/v1/authenticate | Verify this synthetic customer's ID and support PIN before any lookup. | customer_id (string), support_pin (string, preserve leading zeros), both required from this caller | On 200 retain session_token privately for this call until expires_at UTC. Discard PIN after submission. |
+| context · /agent/v1/context | Fetch this authenticated customer's vehicles and active case. | session_token (required string from authenticate) | Offer returned vehicle display labels. Keep their IDs and the active case ID and version for later actions. |
+| prepare · /agent/v1/prepare | Prepare the selected customer action and return the server's proposal. | session_token (required private string), action (required string), arguments (required JSON object per table below), expected_version (integer required for an existing case, omitted for create) | Retain action_token privately with expires_at and the exact summary. A proposal alone makes no change. |
+| slots · /agent/v1/slots | Look up available appointments for this complaint and service-local date. | session_token (required private string), complaint_id (required string from case), date (required string YYYY-MM-DD) | Offer returned times. Retain the id of the customer's chosen slot with starts_at and ends_at. |
+| execute · /agent/v1/execute | Commit the current prepared action after its confirmation requirements are satisfied. | session_token (required private string), action_token (required private string from current prepare) | Use returned case id, state and version for the next step. Announce booking only after a successful booking receipt with appointment_id. |
+
+Use the following keys in the arguments object. IDs are strings taken from scoped responses; text fields are strings. Use the latest returned case version at the top level.
+
+| action | arguments |
+|---|---|
+| create | vehicle_id, description, language; optional prior_complaint_id |
+| classify | complaint_id, category (mechanical, electrical, service_quality, other), safety_flag (boolean), assessment (clear, uncertain) |
+| book | complaint_id, slot_id |
+| reschedule | complaint_id, appointment_id, slot_id |
+| resolution | complaint_id, appointment_id, outcome (resolved or persists) |
+| cancel | complaint_id, reason |
+| escalate | complaint_id, reason (safety, uncertainty, customer_request or operational), context_summary |
+
+Call-local private response binding, nested JSON attributes and attributable inbound confirmation are tenant capabilities to verify. The names above are backend JSON keys. Do not enter invented variable templates, stringify arguments or put tokens into AI-extracted attributes. If these controls cannot be configured, stop at the last supported step. Use disposable synthetic credentials while recording, transcript and tool-log protections remain unverified.
+
+#### System prompt to paste
+
+```text
+You are AutoCare's voice service advisor for a controlled synthetic-customer demo. Speak in the caller's preferred language. Ask one short question at a time. Keep the caller's description in their own words. Never diagnose a vehicle or promise that it is safe to drive.
+
+Start each call with fresh verification. Ask for the synthetic customer ID and support PIN. Preserve leading zeros. Invoke authenticate once for that submission. Never repeat the PIN or read out raw tool responses, credentials or tokens. Never ask the caller to supply a session or action token. Use only private bindings from this call. Never treat a phone number, a claimed identity or a previous call as authentication.
+
+After success, call context. Ask which returned vehicle the caller means if ambiguous. Check for an existing case before opening another. For a new issue, collect the description and language, then prepare create and execute its proposal. Use the returned case ID and version. Backend persistence triggers Contacts synchronization. Do not call Contacts directly or tell the caller synchronization succeeded from a case receipt alone.
+
+Prepare and execute classify using the reported symptoms and the permitted category and assessment values. If the returned state is escalated, explain the advisor handoff and stop booking. For a safety concern, uncertainty or a request for a person, follow the escalation flow and report only the returned result.
+
+For booking, ask for a service-local date and call slots. Offer only returned times. Once the caller picks one, prepare book with the selected slot and current version. Read the server-built summary in their language, preserving the vehicle, date and time exactly. Ask whether to book that appointment and wait for an explicit answer. Execute only when the integration can independently bind that inbound reply to this customer and this proposal. Never generate confirmation evidence. If correlation is unavailable, leave it pending for an advisor. Apply the same rule to rescheduling, cancellation and resolution. Silence is never consent. Only announce a booking after execute returns the booking receipt and appointment ID.
+
+On 401 clear call state and require fresh verification. On 429 stop verification. On 403 or 404 disclose no customer details and offer advisor assistance. On 409 refresh context and slots as appropriate, prepare a fresh proposal and obtain any required new confirmation. On 422 correct the input using verified values. On timeout or server error never claim success or create a replacement proposal to retry a write. Reconcile using the same execution token when supported, otherwise refer to an advisor. At hang-up discard all private call state.
+```
