@@ -92,3 +92,17 @@ docker exec $container psql -X -U postgres -d autocare_local -v ON_ERROR_STOP=1 
 Expect `AWAITING_CONFIRMATION / COMPLETED / CONFIRM / READY` and `AWAITING_CONFIRMATION / COMPLETED / REMIND / CANCELLED`. The acknowledged handoff shows `ACKNOWLEDGED`, a local advisor reference and timestamp, and `UNVERIFIED` native status.
 
 The staff verification ran the launcher with `-RunTests` (Alembic upgrade and check, then `python -m pytest -q backend`). All six tests passed. Live HTTP and direct PostgreSQL checks confirmed the state and job rows above, completion replay, the pending queue change, and HTTP 403 when a customer token requested a staff action.
+
+## Outbound follow-ups
+
+The backend worker processes one due reminder or post-service confirmation per call to
+`backend.worker.followups.run_once(engine, worker, lookup, send)`. The integration supplies a
+fresh Contacts lookup and a bounded outbound adapter. Give each external call a timeout below
+60 seconds. Return `ACCEPTED` only with a provider reference. Return `RETRY` only when the
+provider definitively did not submit the call. A timeout or expired dispatch becomes
+`UNKNOWN` and is excluded from automatic retries.
+
+The worker checks current consent, workflow revision, appointment and handoff before dispatch.
+Use a direct PostgreSQL connection or a session pooler so the advisory lock survives the
+commit before dispatch. Provider delivery reconciliation and live adapter registration are
+separate from this worker.

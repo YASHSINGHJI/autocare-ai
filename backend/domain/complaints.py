@@ -12,6 +12,7 @@ from backend.api.schemas import (
 )
 from backend.domain.errors import Problem
 from backend.domain.rules import classify
+from backend.persistence.case_lock import lock_command
 from backend.persistence.models import (
     ACTIVE_CASE, OCCUPIED, Appointment, CaseEvent, Complaint, Contact, Handoff,
     OutboxJob, Receipt, Slot, Vehicle,
@@ -128,6 +129,8 @@ def execute(
     digest = request_hash(path, command)
 
     with db.begin():
+        if case_id is not None:
+            lock_command(db, case_id)
         contact = db.get(Contact, contact_id, with_for_update=True)
         if contact is None:
             raise Problem(403, "unbound_principal", "Contact binding unavailable.")

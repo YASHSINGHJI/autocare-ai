@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from backend.api.schemas import AppointmentContext, Case, CheckIn, CompleteService, PendingHandoff, Versioned
 from backend.domain import complaints
 from backend.domain.errors import Problem
+from backend.persistence.case_lock import lock_command
 from backend.persistence.models import Appointment, Complaint, Contact, Handoff, OutboxJob, Slot
 
 
@@ -66,6 +67,7 @@ def execute(db: Session, advisor_ref: str, key: str, path: str, command: Version
         owner = db.scalar(select(Complaint.contact_id).where(Complaint.id == case_id))
         if owner is None:
             raise Problem(404, "not_found", "Complaint not found.")
+        lock_command(db, case_id)
         contact = db.get(Contact, owner, with_for_update=True)
         case = complaints.owned_case(db, owner, case_id, lock=True)
         replay = complaints.replay_receipt(db, scope, key, digest)
