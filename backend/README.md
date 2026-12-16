@@ -100,7 +100,8 @@ The backend worker processes one due reminder or post-service confirmation per c
 fresh Contacts lookup and a bounded outbound adapter. Give each external call a timeout below
 60 seconds. Return `ACCEPTED` only with a provider reference. Return `RETRY` only when the
 provider definitively did not submit the call. A timeout or expired dispatch becomes
-`UNKNOWN` and is excluded from automatic retries.
+`UNKNOWN` and is excluded from automatic retries. A current case with an uncertain or terminal
+failed dispatch moves to the advisor queue.
 
 The worker checks current consent, workflow revision, appointment and handoff before dispatch.
 Use a direct PostgreSQL connection or a session pooler so the advisory lock survives the

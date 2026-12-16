@@ -2,9 +2,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.persistence.models import Appointment, Complaint, Contact, OutboxJob, Slot, Vehicle
+from backend.persistence.models import Appointment, Complaint, Contact, Handoff, OutboxJob, Slot, Vehicle
 from backend.test_postgres import postgres, pytestmark
 
 
@@ -75,4 +76,10 @@ def test_followup_worker(postgres, kind, outcome, expected):
         assert (job.status, job.attempts) == (expected, 0 if expected == "CANCELLED" else 1)
         assert job.provider_ref == ("synthetic-call" if outcome == "accepted" else None)
         assert job.lease_token is None
+        handoff = db.scalar(select(Handoff).where(Handoff.complaint_id == case_id))
+        if expected == "UNKNOWN":
+            assert (handoff.status, handoff.reason, handoff.prior_state) == ("PENDING", "operational", case_state)
+            assert db.get(Complaint, case_id).state == "ESCALATED"
+        else:
+            assert handoff is None
     assert len(calls) == (1 if outcome in {"accepted", "timeout"} else 0)
