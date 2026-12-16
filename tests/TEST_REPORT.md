@@ -33,9 +33,11 @@ Use two synthetic contacts with separate owned vehicles, two future slots and an
 | VOICE-OUTCOME | Supply answered, busy, no-answer and failed outcomes from controlled fixtures, then duplicate and reorder callbacks. Answer a feedback call without confirming resolution, then exercise explicit resolved and unresolved replies on separate cases. | Stored outcomes match provider evidence. Late or repeated callbacks cannot create a second action or regress a terminal result. Only explicit resolution closes the case. Unresolved feedback triggers the contracted escalation. |
 | VOICE-TRANSFER | Raise a safety-critical complaint in Hindi or Hinglish. Exercise both an answered transfer to a consenting test advisor and an unavailable advisor. | Capture advisor receipt and acknowledgement independently of transfer initiation. Failed transfer leaves the complaint escalated for human follow-up. Automated outreach is suppressed during handoff. |
 
-Voice pivot, 2026-12-16. All five cases await voice integration evidence. Use synthetic accounts and redacted identifiers throughout.
+Voice pivot, 2026-12-16. All five end-to-end cases remain open. Use synthetic accounts and redacted identifiers throughout.
 
 ## Execution record
 
 The initial run exercises the QA harness only. The worktree has a backend scaffold. Database, worker and live end-to-end outcomes remain unverified. The current state machine allows reassessment after reopening. Use the approved revision before pinning automatic escalation, one-active-complaint constraints, or the agent transport in executable product tests.
 2026-12-14: Python 3.13.5 ran four harness self-tests, all passed. Product cases executed: zero.
+
+2026-12-16, operator-reported live call. POST /kipps/voice-probe returned the expected 200 and receipt 92f316cfb4f549aea7b038fed90d6d02. Unauthenticated requests returned the expected 401. Receiver labels were claimed_number=string and caller_number=string:account-A. Transport and probe authentication passed. Caller binding, complaint persistence and Contacts readback remain unverified.
