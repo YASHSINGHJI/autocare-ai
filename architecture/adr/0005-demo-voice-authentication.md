@@ -1,0 +1,11 @@
+# ADR 0005. Authenticate synthetic voice customers with a support PIN
+
+Accepted by Abhinav for the controlled hackathon demo on 2026-12-16. Two of three authenticated voice probes returned a null caller number. The integration credential authenticates the function caller only. Neither speech nor a model-supplied phone number can establish the customer principal.
+
+Pre-provision a unique customer ID, salted adaptive PIN hash (scrypt or Argon2id), and a fixed mapping to one synthetic contact. Use a disposable random PIN per fixture. Return identical credential errors for unknown IDs and incorrect PINs, with equivalent hash verification work. For a single demo authentication process, keep bounded, expiring counters in memory. Allow at most five failures per customer ID per 15 minutes and 30 verification attempts per integration per 15 minutes. Enforce limits atomically. A restart resets counters and invalidates all sessions. Multiple authentication processes require shared limit and session state before use.
+
+Only after successful verification, issue a cryptographically random opaque token (at least 128 bits), retain its digest with the integration and contact on the server, and expire it after 10 minutes without renewal. Require fresh verification after expiration. The customer ID selects a credential record only. Subsequent actions derive the contact exclusively from the validated session. Check vehicle and case ownership on every action. A session supplies no evidence of booking confirmation.
+
+Exclude PINs, tokens, bearer credentials and request/response bodies containing them from application, proxy and diagnostic logs. Use disposable synthetic credentials only where provider capture cannot be suppressed, record the exposure limitation, and retire fixtures after the demo. Require evidence that credentials stay scoped to the intended conversation before live business actions. Never speak the session token or reuse one across conversations.
+
+Acceptance evidence must cover incorrect PIN, lockout, throttling, expiry, foreign resources, missing integration or session credentials, and zero database or CRM writes on failed verification. Safe conversation-scoped credential propagation and attributable booking confirmation still require live evidence.
