@@ -305,3 +305,40 @@ def test_replacement_booking_and_customer_resolution(postgres, outcome, state):
             assert (handoff.prior_state, handoff.reason) == ("REOPENED", "unresolved_post_service")
         else:
             assert events[-1].to_state == "CLOSED" and handoff is None
+
+def test_advisor_reconcile_and_resume_after_customer_escalation(postgres):
+    from backend.api.auth import Advisor
+
+    client, [(vehicle, auth)] = client_and_vehicles(postgres, 1)
+    binder = client.app.state.bind_principal
+    advisor_auth = {"Authorization": "Bearer staff-demo"}
+    stranger_auth = {"Authorization": "Bearer staff-other"}
+    client.app.state.bind_principal = lambda request, token: (
+        Advisor(ref=token) if token in {"staff-demo", "staff-other"} else binder(request, token)
+    )
+    with client:
+        case_id = create(client, vehicle, auth).json()["id"]
+        path = f"/v1/complaints/{case_id}"
+        assert classify(client, case_id, auth).status_code == 200
+        escalate = {"expected_version": 2, "reason": "customer_request", "context_summary": "Synthetic handoff"}
+        assert command(client, path + "/escalate", auth, "escalate", escalate).json()["state"] == "ESCALATED"
+        assert command(client, path + "/acknowledge", advisor_auth, "ack", {"expected_version": 3}).status_code == 200
+        resume = {"expected_version": 4, "disposition": "Synthetic advisor handback",
+                  "safety_cleared": True, "native_handback_confirmed": True}
+        assert command(client, path + "/resume", advisor_auth, "resume", resume).json()["code"] == "invalid_transition"
+        observation = {"expected_version": 4, "observed_status": "HANDED_BACK", "external_ref": "synthetic-ref"}
+        reconcile = path + "/reconcile-handoff"
+        assert command(client, reconcile, stranger_auth, "reconcile", observation).status_code == 403
+        assert command(client, reconcile, advisor_auth, "reconcile", observation).json()["version"] == 5
+        response = command(client, path + "/resume", advisor_auth, "resume", {**resume, "expected_version": 5})
+        assert response.status_code == 200
+        assert (response.json()["state"], response.json()["workflow_revision"]) == ("CLASSIFIED", 2)
+        assert command(client, path + "/cancel", auth, "cancel", {
+            "expected_version": 6, "reason": "Synthetic withdrawal",
+        }).json()["state"] == "CANCELLED"
+
+    with Session(postgres) as db:
+        handoff = db.scalar(select(Handoff).where(Handoff.complaint_id == UUID(case_id)))
+        assert (handoff.status, handoff.native_status, handoff.disposition) == (
+            "RELEASED", "HANDED_BACK", resume["disposition"],
+        )

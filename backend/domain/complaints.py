@@ -8,7 +8,8 @@ from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
 from backend.api.schemas import (
-    BookAppointment, Case, ClassifyComplaint, Command, CreateComplaint, RescheduleAppointment, Resolution,
+    BookAppointment, CancelComplaint, Case, ClassifyComplaint, Command, CreateComplaint,
+    EscalateComplaint, RescheduleAppointment, Resolution,
 )
 from backend.domain.errors import Problem
 from backend.domain.rules import classify
@@ -49,7 +50,7 @@ def case_response(case: Complaint, appointment_id: UUID | None) -> Case:
 
 def available_slots(db: Session, contact_id: UUID, case_id: UUID, day: date, zone: ZoneInfo):
     case = owned_case(db, contact_id, case_id)
-    if case.state != "CLASSIFIED":
+    if case.state not in {"CLASSIFIED", "BOOKED"}:
         return []
     start = datetime.combine(day, time.min, zone)
     end = datetime.combine(day + timedelta(days=1), time.min, zone)
@@ -120,9 +121,37 @@ def _resolve(db: Session, case: Complaint, command: Resolution, now: datetime) -
     return "escalate", reason
 
 
+def cancel_case(db: Session, case: Complaint, source_state: str, now: datetime) -> None:
+    if source_state not in {"RECEIVED", "CLASSIFIED", "BOOKED", "REOPENED"}:
+        raise Problem(409, "invalid_transition", "This complaint cannot be withdrawn in its current state.")
+    if source_state == "BOOKED":
+        appointment = db.scalar(select(Appointment).where(
+            Appointment.complaint_id == case.id, Appointment.status == "BOOKED",
+        ).with_for_update())
+        if appointment is None:
+            raise Problem(409, "invalid_transition", "The booked appointment is unavailable.")
+        db.get(Slot, appointment.slot_id, with_for_update=True)
+        appointment.status = "CANCELLED"
+    case.state = "CANCELLED"
+    case.workflow_revision += 1
+    cancel_obsolete_jobs(db, case.id, now)
+
+
+def escalate_case(db: Session, case: Complaint, command: EscalateComplaint, now: datetime) -> None:
+    if case.state in {"ESCALATED", "CLOSED", "CANCELLED"}:
+        raise Problem(409, "invalid_transition", "This complaint cannot be escalated in its current state.")
+    db.add(Handoff(complaint_id=case.id, prior_state=case.state, reason=command.reason,
+                   context_summary=command.context_summary))
+    case.state = "ESCALATED"
+    if command.reason == "safety":
+        case.safety_flag = True
+    case.workflow_revision += 1
+    cancel_obsolete_jobs(db, case.id, now)
+
+
 def execute(
     db: Session, contact_id: UUID, key: str, path: str,
-    command: CreateComplaint | ClassifyComplaint | BookAppointment | Resolution,
+    command: CreateComplaint | ClassifyComplaint | BookAppointment | Resolution | CancelComplaint | EscalateComplaint,
     case_id: UUID | None = None,
 ) -> tuple[Case, int]:
     scope = f"contact:{contact_id}"
@@ -184,6 +213,12 @@ def execute(
                     cancel_obsolete_jobs(db, case.id, now)
                     db.add(Handoff(complaint_id=case.id, prior_state=old_state,
                                    reason=reason, context_summary=case.summary))
+            elif isinstance(command, CancelComplaint):
+                cancel_case(db, case, case.state, now)
+                event, reason = "cancel", command.reason
+            elif isinstance(command, EscalateComplaint):
+                escalate_case(db, case, command, now)
+                event, reason = "escalate", command.reason
             elif isinstance(command, Resolution):
                 event, reason = _resolve(db, case, command, now)
             elif isinstance(command, RescheduleAppointment):
@@ -241,7 +276,7 @@ def record_change(
         projection_generation=contact.projection_generation, due_at=now,
     ))
     db.flush()
-    if reason == "unresolved_post_service":
+    if event == "escalate" and old_state == "AWAITING_CONFIRMATION" and reason == "unresolved_post_service":
         db.add(CaseEvent(
             complaint_id=case.id, receipt_id=receipt.id, version=case.version - 1,
             from_state=old_state, to_state="REOPENED", event="reopen", actor_ref=scope, reason=reason,

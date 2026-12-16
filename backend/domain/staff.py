@@ -1,11 +1,14 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import select, text, true
 from sqlalchemy.orm import Session
 
-from backend.api.schemas import AppointmentContext, Case, CheckIn, CompleteService, PendingHandoff, Versioned
+from backend.api.schemas import (
+    AppointmentContext, CancelComplaint, Case, CheckIn, CompleteService, EscalateComplaint,
+    PendingHandoff, ReconcileHandoff, ResumeComplaint, Versioned,
+)
 from backend.domain import complaints
 from backend.domain.errors import Problem
 from backend.persistence.case_lock import lock_command
@@ -77,13 +80,33 @@ def execute(db: Session, advisor_ref: str, key: str, path: str, command: Version
             raise Problem(409, "stale_version", "Refresh the complaint before trying again.")
         now = datetime.now(UTC)
         old_state = case.state
+        reason = None
         if isinstance(command, CheckIn):
             event = _update_appointment(db, case, command, now)
+        elif isinstance(command, EscalateComplaint):
+            complaints.escalate_case(db, case, command, now)
+            event, reason = "escalate", command.reason
+        elif isinstance(command, CancelComplaint):
+            handoff = _assigned_handoff(db, case, advisor_ref) if case.state == "ESCALATED" else None
+            complaints.cancel_case(db, case, handoff.prior_state if handoff else case.state, now)
+            if handoff:
+                handoff.status = "RELEASED"
+                handoff.disposition = command.reason
+            event, reason = "cancel", command.reason
+        elif isinstance(command, ReconcileHandoff):
+            handoff = _assigned_handoff(db, case, advisor_ref)
+            handoff.native_status = command.observed_status
+            handoff.external_ref = command.external_ref
+            handoff.reconciled_at = now
+            event = "reconcile_handoff"
+        elif isinstance(command, ResumeComplaint):
+            _resume(db, case, _assigned_handoff(db, case, advisor_ref), command, now)
+            event = "resume"
         else:
             _acknowledge(db, case, advisor_ref, now)
             event = "acknowledge"
         case.version += 1
-        return complaints.record_change(db, contact, case, scope, key, digest, 200, event, old_state, now)
+        return complaints.record_change(db, contact, case, scope, key, digest, 200, event, old_state, now, reason)
 
 
 def _update_appointment(db: Session, case: Complaint, command: CheckIn, now: datetime) -> str:
@@ -114,6 +137,57 @@ def _update_appointment(db: Session, case: Complaint, command: CheckIn, now: dat
     appointment.status = "IN_SERVICE"
     case.state = "IN_SERVICE"
     return "check_in"
+
+
+def _assigned_handoff(db: Session, case: Complaint, advisor_ref: str) -> Handoff:
+    if case.state != "ESCALATED":
+        raise Problem(409, "invalid_transition", "This complaint has no active handoff.")
+    handoff = db.scalar(select(Handoff).where(
+        Handoff.complaint_id == case.id, Handoff.status == "ACKNOWLEDGED",
+    ).with_for_update())
+    if handoff is None or handoff.advisor_ref != advisor_ref:
+        raise Problem(403, "insufficient_role", "Only the assigned advisor can update this handoff.")
+    return handoff
+
+
+def _resume(db: Session, case: Complaint, handoff: Handoff, command: ResumeComplaint, now: datetime) -> None:
+    if not command.safety_cleared or not command.native_handback_confirmed or handoff.native_status != "HANDED_BACK":
+        raise Problem(409, "invalid_transition", "Recorded handback and safety clearance are required.")
+    state = handoff.prior_state
+    status = {"BOOKED": "BOOKED", "IN_SERVICE": "IN_SERVICE", "AWAITING_CONFIRMATION": "COMPLETED"}.get(state)
+    appointment = None
+    due_at = now
+    if status is not None:
+        appointment = db.scalar(select(Appointment).where(
+            Appointment.complaint_id == case.id, Appointment.status == status,
+        ).order_by(Appointment.completed_at.desc().nulls_last(), Appointment.id).limit(1).with_for_update())
+        if appointment is None:
+            raise Problem(409, "invalid_transition", "The saved appointment is unavailable.")
+        if state == "BOOKED":
+            slot = db.get(Slot, appointment.slot_id, with_for_update=True)
+            now = datetime.now(UTC)
+            if slot.starts_at <= now:
+                appointment.status = "CANCELLED"
+                state = "REOPENED"
+            else:
+                due_at = max(now, slot.starts_at - timedelta(days=1))
+    handoff.status = "RELEASED"
+    handoff.disposition = command.disposition
+    case.state = state
+    case.safety_flag = False
+    case.workflow_revision += 1
+    complaints.cancel_obsolete_jobs(db, case.id, now)
+    kind = {"BOOKED": "REMIND", "AWAITING_CONFIRMATION": "CONFIRM"}.get(state)
+    if kind is not None:
+        submitted = db.scalar(select(OutboxJob.id).where(
+            OutboxJob.appointment_id == appointment.id, OutboxJob.kind == kind,
+            OutboxJob.status.in_(["DISPATCHING", "ACCEPTED", "DELIVERED", "UNKNOWN"]),
+        ).limit(1))
+        if submitted is None:
+            db.add(OutboxJob(
+                complaint_id=case.id, appointment_id=appointment.id, kind=kind,
+                workflow_revision=case.workflow_revision, due_at=due_at,
+            ))
 
 
 def _acknowledge(db: Session, case: Complaint, advisor_ref: str, now: datetime) -> None:

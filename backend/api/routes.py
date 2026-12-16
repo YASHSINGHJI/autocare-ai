@@ -7,8 +7,9 @@ from sqlalchemy.orm import Session
 
 from backend.api.auth import Advisor, Caller, Customer, Staff
 from backend.api.schemas import (
-    BookAppointment, Case, CheckIn, ClassifyComplaint, CompleteService, CreateComplaint,
-    PendingHandoff, RescheduleAppointment, Resolution, SlotView, Versioned,
+    BookAppointment, CancelComplaint, Case, CheckIn, ClassifyComplaint, CompleteService, CreateComplaint,
+    EscalateComplaint, PendingHandoff, ReconcileHandoff, RescheduleAppointment, Resolution, ResumeComplaint,
+    SlotView, Versioned,
 )
 from backend.domain import complaints, staff
 from backend.domain.errors import Problem
@@ -69,6 +70,20 @@ def resolve(id: UUID, body: Resolution, request: Request, contact: Customer, db:
     return complaints.execute(db, contact, key, request.url.path, body, id)[0]
 
 
+@router.post("/complaints/{id}/cancel")
+def cancel(id: UUID, body: CancelComplaint, request: Request, caller: Caller, db: Database, key: Key) -> Case:
+    if isinstance(caller, Advisor):
+        return staff.execute(db, caller.ref, key, request.url.path, body, id)
+    return complaints.execute(db, caller, key, request.url.path, body, id)[0]
+
+
+@router.post("/complaints/{id}/escalate")
+def escalate(id: UUID, body: EscalateComplaint, request: Request, caller: Caller, db: Database, key: Key) -> Case:
+    if isinstance(caller, Advisor):
+        return staff.execute(db, caller.ref, key, request.url.path, body, id)
+    return complaints.execute(db, caller, key, request.url.path, body, id)[0]
+
+
 @router.get("/handoffs", tags=["staff"], summary="List pending handoffs for advisor pickup")
 def pending_handoffs(status: Annotated[Literal["PENDING"], Query()], advisor: Staff,
                      db: Database) -> list[PendingHandoff]:
@@ -89,3 +104,14 @@ def complete_service(id: UUID, body: CompleteService, advisor: Staff, db: Databa
 @router.post("/complaints/{id}/acknowledge", tags=["staff"], summary="Take ownership of a pending handoff")
 def acknowledge(id: UUID, body: Versioned, advisor: Staff, db: Database, key: Key) -> Case:
     return staff.execute(db, advisor.ref, key, f"/v1/complaints/{id}/acknowledge", body, id)
+
+
+@router.post("/complaints/{id}/reconcile-handoff", tags=["staff"])
+def reconcile_handoff(id: UUID, body: ReconcileHandoff, request: Request,
+                      advisor: Staff, db: Database, key: Key) -> Case:
+    return staff.execute(db, advisor.ref, key, request.url.path, body, id)
+
+
+@router.post("/complaints/{id}/resume", tags=["staff"])
+def resume(id: UUID, body: ResumeComplaint, request: Request, advisor: Staff, db: Database, key: Key) -> Case:
+    return staff.execute(db, advisor.ref, key, request.url.path, body, id)

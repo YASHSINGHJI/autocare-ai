@@ -42,6 +42,26 @@ class Resolution(Versioned):
     outcome: Literal["resolved", "persists"]
 
 
+class CancelComplaint(Versioned):
+    reason: Description
+
+
+class EscalateComplaint(Versioned):
+    reason: Literal["safety", "uncertainty", "customer_request", "operational"]
+    context_summary: Description
+
+
+class ReconcileHandoff(Versioned):
+    observed_status: Literal["ASSIGNED", "HANDED_BACK"]
+    external_ref: Description | None = None
+
+
+class ResumeComplaint(Versioned):
+    disposition: Description
+    safety_cleared: Annotated[bool, Field(strict=True)]
+    native_handback_confirmed: Annotated[bool, Field(strict=True)]
+
+
 class Case(BaseModel):
     id: UUID
     state: str

@@ -81,7 +81,8 @@ GRANT SELECT, INSERT, UPDATE ON autocare.complaint TO autocare_app;
 GRANT SELECT, INSERT ON autocare.command_receipt, autocare.case_event TO autocare_app;
 GRANT SELECT, INSERT ON autocare.appointment, autocare.handoff TO autocare_app;
 GRANT UPDATE (status, completed_at) ON autocare.appointment TO autocare_app;
-GRANT UPDATE (status, advisor_ref, acknowledged_at) ON autocare.handoff TO autocare_app;
+GRANT UPDATE (status, advisor_ref, acknowledged_at, disposition, native_status, external_ref, reconciled_at)
+ON autocare.handoff TO autocare_app;
 GRANT SELECT, INSERT, UPDATE ON autocare.outbox_job TO autocare_app;
 "@ | docker exec -i $container psql -U postgres -d autocare_local -v ON_ERROR_STOP=1 | Out-Null
     Assert-Exit 'Provisioning the local application role'
