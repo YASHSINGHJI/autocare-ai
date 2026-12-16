@@ -41,3 +41,7 @@ The initial run exercises the QA harness only. The worktree has a backend scaffo
 2026-12-14: Python 3.13.5 ran four harness self-tests, all passed. Product cases executed: zero.
 
 2026-12-16, operator-reported live call. POST /kipps/voice-probe returned the expected 200 and receipt 92f316cfb4f549aea7b038fed90d6d02. Unauthenticated requests returned the expected 401. Receiver labels were claimed_number=string and caller_number=string:account-A. Transport and probe authentication passed. Caller binding, complaint persistence and Contacts readback remain unverified.
+
+2026-12-16 independent execution. A clean archive of backend d77321c passed all 15 tests on a newly migrated disposable PostgreSQL 16 database. Coverage included booking contention, service completion, resolution, escalation and worker decisions using a simulated dispatcher.
+
+An isolated copy of FORGE's in-progress PIN implementation based on d77321c passed all 19 tests, including the independent two-customer session test. Python source manifest SHA-256 for backend and migrations was 7a5a20b68634e7e8fe0d61ec67795d90998dacf593d1645a900ea4183d61e0f8. Run Alembic upgrade head, enable AUTOCARE_RUN_POSTGRES_TESTS=1 on the loopback autocare_local fixture, then run pytest against backend and tests/test_voice_session_scope.py with the backend checkout on the import path. Provider calls were outside this run.
