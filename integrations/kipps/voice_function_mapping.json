@@ -1,0 +1,10 @@
+{
+  "transport": {"method": "POST", "content_type": "application/json", "authentication": "integration bearer"},
+  "functions": {
+    "authenticate": {"path": "/agent/v1/authenticate", "required": ["customer_id", "support_pin"]},
+    "context": {"path": "/agent/v1/context", "required": ["session_token"]},
+    "slots": {"path": "/agent/v1/slots", "required": ["session_token", "complaint_id", "date"]},
+    "prepare": {"path": "/agent/v1/prepare", "required": ["session_token", "action", "arguments"], "required_for_existing_case": ["expected_version"]},
+    "execute": {"path": "/agent/v1/execute", "required": ["session_token", "action_token"]}
+  }
+}
