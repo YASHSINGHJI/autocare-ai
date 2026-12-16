@@ -27,10 +27,13 @@ Use two synthetic contacts with separate owned vehicles, two future slots and an
 
 | Case | Exercise | Required redacted evidence |
 |---|---|---|
-| ID | Use a designated test conversation to invoke an authorized receiver. Compare configured platform metadata and model arguments across a retry. | Proven sender binding and stable operation identity, or documented absence. Mask customer identifiers and omit auth values. |
-| DELIVERY | On a consenting test destination, book, receive reminder, complete service and receive confirmation. | Two distinct delivered messages matched to appointments, kinds and provider observations. Submission alone is insufficient. |
-| PROJECTION | Follow the same case through the CRM stage changes. | Read-back matches expected case, stage and generation; unrelated fields and preferences preserved. |
-| HANDOFF | Trigger safety escalation and advisor acknowledgement in a test conversation. | Redacted customer and advisor views show assignment, language, context and automation suppression until authorized handback. |
+| VOICE-ID | Call the dedicated number from synthetic A and then B. Each caller states the other number. Compare the authenticated function receipt, platform caller field and spoken claim. | Platform metadata follows the originating line twice. Record evidence that the model cannot set that field. A caller number alone does not establish account ownership. |
+| VOICE-INTAKE | From an enrolled synthetic line, report one complaint. Correlate the call, authenticated function receipt, persisted complaint and Contacts readback. Replay the same accepted operation in the fixture. | One complaint for the correct contact, one logical CRM change, stage RECEIVED on readback. Missing caller binding or invalid function authentication yields zero writes. |
+| VOICE-OUTBOUND | Book a synthetic appointment and advance the reminder clock. Complete service and advance the feedback clock. Deliver each due job twice. Reschedule a second appointment before its reminder. | One reminder and one post-service feedback call to the enrolled line, linked to their own jobs. The superseded reminder never dials. Match provider call IDs to redacted job records. |
+| VOICE-OUTCOME | Supply answered, busy, no-answer and failed outcomes from controlled fixtures, then duplicate and reorder callbacks. Answer a feedback call without confirming resolution, then exercise explicit resolved and unresolved replies on separate cases. | Stored outcomes match provider evidence. Late or repeated callbacks cannot create a second action or regress a terminal result. Only explicit resolution closes the case. Unresolved feedback triggers the contracted escalation. |
+| VOICE-TRANSFER | Raise a safety-critical complaint in Hindi or Hinglish. Exercise both an answered transfer to a consenting test advisor and an unavailable advisor. | Capture advisor receipt and acknowledgement independently of transfer initiation. Failed transfer leaves the complaint escalated for human follow-up. Automated outreach is suppressed during handoff. |
+
+Voice pivot, 2026-12-16. All five cases await voice integration evidence. Use synthetic accounts and redacted identifiers throughout.
 
 ## Execution record
 

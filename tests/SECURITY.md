@@ -10,3 +10,4 @@ No product security finding has been established by the harness. Use synthetic i
 | Database access | Restrict domain tables to application roles and schema changes to migration role. | Inspect migration grants and role privileges in disposable PostgreSQL. |
 
 For a confirmed defect record severity, synthetic preconditions, observed and expected outcomes, affected contract, recommended fix, owner and retest result. Route application issues to FORGE, provider adapter issues to NEXUS and contract gaps to ATLAS.
+For voice intake, separately establish function authentication, platform caller-field provenance and account authorization. Withheld or ambiguous caller identity must not permit account-specific reads or writes. Retain redacted call and operation identifiers, never raw audio, transcripts, phone numbers or bearer secrets.
