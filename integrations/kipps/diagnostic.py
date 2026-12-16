@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Request
 
-KNOWN = frozenset("claimed_number sender sender_id wa_id phone from contact context metadata arguments payload platform_sender x-probe-sender".split())
+KNOWN = frozenset("caller_number claimed_number sender sender_id wa_id phone from contact context metadata arguments payload platform_sender x-probe-sender".split())
 PHONE = re.compile(r"\+?[1-9][0-9]{6,14}")
 
 
@@ -47,6 +47,7 @@ def create_receiver(secret, account_a, account_b, output):
                 return f"{kind}:account-{match}"
         return kind
 
+    @app.post("/kipps/voice-probe")
     @app.post("/kipps/sender-probe")
     async def receive(request: Request):
         receipt = uuid.uuid4().hex
@@ -75,7 +76,7 @@ def create_receiver(secret, account_a, account_b, output):
             raise HTTPException(400) from None
         headers = {field(k): shape(v) for k, v in request.headers.items()
                    if k not in {"authorization", "cookie", "proxy-authorization"}}
-        log(200, method="POST", body=structure, headers=headers)
+        log(200, method="POST", path=request.url.path, body=structure, headers=headers)
         return {"receipt": receipt}
 
     return app

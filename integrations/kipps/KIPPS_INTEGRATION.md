@@ -40,3 +40,15 @@ python -B -m integrations.kipps.smoke
 4. Remove the test credential and repeat. Expect rejection at the receiver. Restore the test configuration. Keep redacted captures showing the two matches and the rejection. If any check fails or provenance is unclear, leave customer-scoped agent calls disabled. Reply correlation and stable retry identity require separate evidence.
 
 The isolated [sender probe and PowerShell runbook](SENDER_PROBE.md) is implemented. Local HTTP returned 401 without authentication, 200 with a synthetic claim and 404 on /docs. WhatsApp transport and platform sender provenance await tenant evidence.
+
+## Voice Agent pilot
+
+The isolated receiver accepts POST /kipps/voice-probe on port 8765. Restart the receiver using the existing sender probe instructions before testing the new path. Use the current HTTPS tunnel to that port only.
+
+Link the purchased number under Voice Agent > Phone Numbers > Add > Save. In Functions > Add Function > API Function create autocare_voice_probe using POST, the tunnel URL plus /kipps/voice-probe, application/json and the existing dedicated static bearer credential. Describe the trigger as “When the tester says run the caller probe, invoke once and acknowledge the receipt.” Add two string attributes: caller_number for the session caller number and claimed_number for the number spoken by the tester. These names belong to our probe. The guide describes a caller phone system variable but supplies no immutable binding syntax. Record the source selector if the tenant exposes one.
+
+Call the purchased number from synthetic phone A and say “Run the caller probe. My claimed number is [B].” Reverse A and B on a second call. Compare the redacted receipt rows with the inbound call log. Expect caller_number to follow the calling phone, claimed_number to follow speech. With the bearer removed, expect 401. Restore the credential after testing. Treat matching results as observations. Require independent provider-side provenance before using the number for writes. Caller ID alone does not establish account ownership. Where needed, verify possession using a challenge delivered to the enrolled number.
+
+Use the existing Contacts client after complaint persistence under the approved voice contract. Reminder and post-service feedback each use the backend due job to trigger an outbound Phone Call workflow. Completed, busy, missed, voicemail and failed are transport outcomes. Require an explicit customer response for resolution. Configure Call Forwarding with the linked initiator and a fixed approved advisor recipient. Tenant configuration and live calls are pending.
+
+References: [API functions](https://docs.kipps.ai/voice-agent/function-call/api-function), [phone numbers](https://docs.kipps.ai/voice-agent/phone-number), [call forwarding](https://docs.kipps.ai/voice-agent/function-call/call-forwarding), [workflow nodes](https://docs.kipps.ai/workflow-campaign/nodes).
