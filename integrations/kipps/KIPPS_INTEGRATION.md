@@ -52,3 +52,9 @@ Call the purchased number from synthetic phone A and say “Run the caller probe
 Use the existing Contacts client after complaint persistence under the approved voice contract. Reminder and post-service feedback each use the backend due job to trigger an outbound Phone Call workflow. Completed, busy, missed, voicemail and failed are transport outcomes. Require an explicit customer response for resolution. Configure Call Forwarding with the linked initiator and a fixed approved advisor recipient. Tenant configuration and live calls are pending.
 
 References: [API functions](https://docs.kipps.ai/voice-agent/function-call/api-function), [phone numbers](https://docs.kipps.ai/voice-agent/phone-number), [call forwarding](https://docs.kipps.ai/voice-agent/function-call/call-forwarding), [workflow nodes](https://docs.kipps.ai/workflow-campaign/nodes).
+
+### Controlled voice demo authentication
+
+Contract a3c9d81 defines POST /agent/v1/authenticate. The adjacent voice_auth_request.json describes its JSON body. Configure the integration bearer through the agent's secret configuration. A 200 response contains session_token and expires_at. Map the returned token into the session_token body field of later context, slots, prepare and execute requests only if Kipps can keep it private and scoped to this call. Never set it as an agent-wide default or ask the model or caller to relay it. Require fresh verification after ten minutes. On 401 stop business actions, and on 429 end the verification attempt.
+
+Provider transcript, audio and function-log suppression are unverified. The schema's writeOnly annotation does not suppress capture. Use disposable synthetic credentials and retire the fixture after rehearsal. Live function deployment, call-local propagation and the complaint-to-booking call remain unverified.

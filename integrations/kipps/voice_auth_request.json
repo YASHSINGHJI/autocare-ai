@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Authenticate a synthetic AutoCare customer",
+  "description": "Request body for POST /agent/v1/authenticate. Ask for the provisioned demo customer ID and disposable support PIN. Preserve leading zeros. Never repeat either credential aloud.",
+  "type": "object",
+  "properties": {
+    "customer_id": {"type": "string", "minLength": 1},
+    "support_pin": {"type": "string", "minLength": 1, "writeOnly": true}
+  },
+  "required": ["customer_id", "support_pin"],
+  "additionalProperties": false
+}
