@@ -1,5 +1,6 @@
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -18,6 +19,13 @@ from backend.persistence.models import (
     ACTIVE_CASE, OCCUPIED, Appointment, CaseEvent, Complaint, Contact, Handoff,
     OutboxJob, Receipt, Slot, Vehicle,
 )
+
+
+def owned_vehicle(db: Session, contact_id: UUID, vehicle_id: UUID) -> Vehicle:
+    vehicle = db.scalar(select(Vehicle).where(Vehicle.id == vehicle_id, Vehicle.contact_id == contact_id))
+    if vehicle is None:
+        raise Problem(404, "not_found", "Vehicle not found.")
+    return vehicle
 
 
 def owned_case(db: Session, contact_id: UUID, case_id: UUID, *, lock: bool = False) -> Complaint:
@@ -154,87 +162,94 @@ def execute(
     command: CreateComplaint | ClassifyComplaint | BookAppointment | Resolution | CancelComplaint | EscalateComplaint,
     case_id: UUID | None = None,
 ) -> tuple[Case, int]:
+    with db.begin():
+        return execute_in_transaction(db, contact_id, key, path, command, case_id)
+
+
+def execute_in_transaction(
+    db: Session, contact_id: UUID, key: str, path: str,
+    command: CreateComplaint | ClassifyComplaint | BookAppointment | Resolution | CancelComplaint | EscalateComplaint,
+    case_id: UUID | None = None, *, before_apply: Callable[[], None] | None = None,
+) -> tuple[Case, int]:
     scope = f"contact:{contact_id}"
     digest = request_hash(path, command)
 
-    with db.begin():
-        if case_id is not None:
-            lock_command(db, case_id)
-        contact = db.get(Contact, contact_id, with_for_update=True)
-        if contact is None:
-            raise Problem(403, "unbound_principal", "Contact binding unavailable.")
+    if case_id is not None:
+        lock_command(db, case_id)
+    contact = db.get(Contact, contact_id, with_for_update=True)
+    if contact is None:
+        raise Problem(403, "unbound_principal", "Contact binding unavailable.")
 
-        case = owned_case(db, contact_id, case_id, lock=True) if case_id else None
-        if isinstance(command, CreateComplaint):
-            vehicle = db.scalar(select(Vehicle.id).where(
-                Vehicle.id == command.vehicle_id, Vehicle.contact_id == contact_id,
-            ))
-            if vehicle is None:
-                raise Problem(404, "not_found", "Vehicle not found.")
-            if command.prior_complaint_id:
-                owned_case(db, contact_id, command.prior_complaint_id)
+    case = owned_case(db, contact_id, case_id, lock=True) if case_id else None
+    if isinstance(command, CreateComplaint):
+        owned_vehicle(db, contact_id, command.vehicle_id)
+        if command.prior_complaint_id:
+            owned_case(db, contact_id, command.prior_complaint_id)
 
-        replay = replay_receipt(db, scope, key, digest)
-        if replay is not None:
-            return replay
+    replay = replay_receipt(db, scope, key, digest)
+    if replay is not None:
+        return replay
 
-        now = datetime.now(UTC)
-        old_state = case.state if case else None
-        reason = None
-        status = 200
-        if isinstance(command, CreateComplaint):
-            active_id = db.scalar(select(Complaint.id).where(Complaint.contact_id == contact_id, text(ACTIVE_CASE)))
-            if active_id:
-                raise Problem(409, "active_case_exists", f"Active complaint: {active_id}")
-            case = Complaint(
-                contact_id=contact_id, vehicle_id=command.vehicle_id,
-                prior_complaint_id=command.prior_complaint_id, description=command.description,
-                summary=command.description, language=command.language, state="RECEIVED",
-                version=1, workflow_revision=0,
-            )
-            db.add(case)
-            event, status = "save", 201
+    if before_apply is not None:
+        before_apply()
+
+    now = datetime.now(UTC)
+    old_state = case.state if case else None
+    reason = None
+    status = 200
+    if isinstance(command, CreateComplaint):
+        active_id = db.scalar(select(Complaint.id).where(Complaint.contact_id == contact_id, text(ACTIVE_CASE)))
+        if active_id:
+            raise Problem(409, "active_case_exists", f"Active complaint: {active_id}")
+        case = Complaint(
+            contact_id=contact_id, vehicle_id=command.vehicle_id,
+            prior_complaint_id=command.prior_complaint_id, description=command.description,
+            summary=command.description, language=command.language, state="RECEIVED",
+            version=1, workflow_revision=0,
+        )
+        db.add(case)
+        event, status = "save", 201
+    else:
+        if case.version != command.expected_version:
+            raise Problem(409, "stale_version", "Refresh the complaint before trying again.")
+        if isinstance(command, ClassifyComplaint):
+            if case.state not in {"RECEIVED", "REOPENED"}:
+                raise Problem(409, "invalid_transition", "This complaint cannot be classified.")
+            case.category = command.category
+            case.safety_flag = command.safety_flag
+            assessment = command.assessment
+            if case.language.lower().split("-")[0] not in {"en", "hi"}:
+                assessment = "uncertain"
+            case.state, reason = classify(assessment, case.safety_flag)
+            event = "classify"
+            if reason:
+                event = "escalate"
+                case.workflow_revision += 1
+                cancel_obsolete_jobs(db, case.id, now)
+                db.add(Handoff(complaint_id=case.id, prior_state=old_state,
+                               reason=reason, context_summary=case.summary))
+        elif isinstance(command, CancelComplaint):
+            cancel_case(db, case, case.state, now)
+            event, reason = "cancel", command.reason
+        elif isinstance(command, EscalateComplaint):
+            escalate_case(db, case, command, now)
+            event, reason = "escalate", command.reason
+        elif isinstance(command, Resolution):
+            event, reason = _resolve(db, case, command, now)
+        elif isinstance(command, RescheduleAppointment):
+            if case.state != "BOOKED":
+                raise Problem(409, "invalid_transition", "Only booked complaints can be rescheduled.")
+            previous = _appointment(db, case, command.appointment_id, "BOOKED")
+            _book(db, case, command.slot_id, now, previous)
+            event = "reschedule"
         else:
-            if case.version != command.expected_version:
-                raise Problem(409, "stale_version", "Refresh the complaint before trying again.")
-            if isinstance(command, ClassifyComplaint):
-                if case.state not in {"RECEIVED", "REOPENED"}:
-                    raise Problem(409, "invalid_transition", "This complaint cannot be classified.")
-                case.category = command.category
-                case.safety_flag = command.safety_flag
-                assessment = command.assessment
-                if case.language.lower().split("-")[0] not in {"en", "hi"}:
-                    assessment = "uncertain"
-                case.state, reason = classify(assessment, case.safety_flag)
-                event = "classify"
-                if reason:
-                    event = "escalate"
-                    case.workflow_revision += 1
-                    cancel_obsolete_jobs(db, case.id, now)
-                    db.add(Handoff(complaint_id=case.id, prior_state=old_state,
-                                   reason=reason, context_summary=case.summary))
-            elif isinstance(command, CancelComplaint):
-                cancel_case(db, case, case.state, now)
-                event, reason = "cancel", command.reason
-            elif isinstance(command, EscalateComplaint):
-                escalate_case(db, case, command, now)
-                event, reason = "escalate", command.reason
-            elif isinstance(command, Resolution):
-                event, reason = _resolve(db, case, command, now)
-            elif isinstance(command, RescheduleAppointment):
-                if case.state != "BOOKED":
-                    raise Problem(409, "invalid_transition", "Only booked complaints can be rescheduled.")
-                previous = _appointment(db, case, command.appointment_id, "BOOKED")
-                _book(db, case, command.slot_id, now, previous)
-                event = "reschedule"
-            else:
-                if case.state != "CLASSIFIED":
-                    raise Problem(409, "invalid_transition", "Classify the complaint before booking.")
-                event = "book"
-                _book(db, case, command.slot_id, now)
-            case.version += 1
+            if case.state != "CLASSIFIED":
+                raise Problem(409, "invalid_transition", "Classify the complaint before booking.")
+            event = "book"
+            _book(db, case, command.slot_id, now)
+        case.version += 1
 
-        result = record_change(db, contact, case, scope, key, digest, status, event, old_state, now, reason)
+    result = record_change(db, contact, case, scope, key, digest, status, event, old_state, now, reason)
     return result, status
 
 

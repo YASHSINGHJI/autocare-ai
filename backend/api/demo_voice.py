@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -10,7 +10,7 @@ from sqlalchemy import select, text
 from backend.api.auth import bearer
 from backend.api.routes import open_session
 from backend.api.schemas import Case, Command, SlotView
-from backend.domain import complaints
+from backend.domain import complaints, proposals
 from backend.domain.demo_auth import DemoAuth, invalid_credentials
 from backend.persistence.models import ACTIVE_CASE, Complaint, Vehicle
 
@@ -34,6 +34,22 @@ class SessionRequest(Command):
 class SlotsRequest(SessionRequest):
     complaint_id: UUID
     date: Annotated[date, Field(lt=date.max)]
+
+
+class PrepareRequest(SessionRequest):
+    action: proposals.Action
+    arguments: dict
+    expected_version: Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)] | None = None
+
+
+class ExecuteRequest(SessionRequest):
+    action_token: Annotated[SecretStr, Field(min_length=1, max_length=128)]
+
+
+class ProposalView(Command):
+    action_token: str
+    expires_at: datetime
+    summary: str
 
 
 class VehicleView(Command):
@@ -91,3 +107,31 @@ def slots(body: SlotsRequest, auth: Integration, request: Request) -> list[SlotV
         return [SlotView.model_validate(slot) for slot in complaints.available_slots(
             db, contact, body.complaint_id, body.date, request.app.state.service_timezone,
         )]
+
+@router.post("/prepare")
+def prepare(body: PrepareRequest, auth: Integration, request: Request) -> ProposalView:
+    contact = session_customer(body, auth)
+    with open_session(request) as db, db.begin():
+        token, proposal = proposals.prepare(
+            db, contact, body.action, body.arguments, body.expected_version,
+            auth.proposal_token, request.app.state.service_timezone,
+        )
+        return ProposalView(
+            action_token=token, expires_at=proposal.expires_at.astimezone(UTC), summary=proposal.summary,
+        )
+
+
+@router.post("/execute")
+def execute(body: ExecuteRequest, auth: Integration, request: Request, response: Response) -> Case:
+    contact = session_customer(body, auth)
+    verifier = request.app.state.verify_confirmation
+
+    def verified_event(proposal):
+        # Integrations must pass independently verified evidence through trusted server-side code.
+        return verifier(request, proposal) if verifier is not None else None
+
+    with open_session(request) as db, db.begin():
+        result, response.status_code = proposals.execute(
+            db, contact, body.action_token.get_secret_value(), verified_event,
+        )
+    return result

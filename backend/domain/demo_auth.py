@@ -6,7 +6,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from hashlib import scrypt, sha256
-from hmac import compare_digest
+from hmac import compare_digest, digest
 from secrets import token_bytes, token_urlsafe
 from threading import Lock
 from time import monotonic
@@ -85,6 +85,9 @@ class DemoAuth:
         digest = sha256(bearer.encode()).digest()
         if not compare_digest(digest, self._integration_digest):
             raise invalid_credentials()
+
+    def proposal_token(self, proposal_id: UUID) -> str:
+        return digest(self._integration_digest, b"action-proposal:" + proposal_id.bytes, "sha256").hex()
 
     def authenticate(self, customer_id: str, pin: str) -> tuple[str, datetime]:
         with self._lock:

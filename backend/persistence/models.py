@@ -174,3 +174,20 @@ class OutboxJob(Identified, Base):
     provider_ref: Mapped[str | None] = mapped_column(Text)
     last_error_code: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+class ActionProposal(Identified, Base):
+    __tablename__ = "action_proposal"
+    __table_args__ = (
+        UniqueConstraint("contact_id", "confirmation_ref", name="proposal_confirmation_once"),
+        Index("proposal_contact_expiry", "contact_id", "expires_at"),
+    )
+    contact_id: Mapped[UUID] = mapped_column(ForeignKey("contact_link.id"))
+    token_digest: Mapped[str] = mapped_column(String(64), unique=True)
+    action: Mapped[str] = mapped_column(Text)
+    arguments: Mapped[dict] = mapped_column(JSONB)
+    expected_version: Mapped[int | None] = mapped_column(BigInteger)
+    summary: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_receipt_id: Mapped[UUID | None] = mapped_column(ForeignKey("command_receipt.id"), unique=True)
+    confirmation_ref: Mapped[str | None] = mapped_column(Text)
