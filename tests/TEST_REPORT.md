@@ -45,3 +45,11 @@ The initial run exercises the QA harness only. The worktree has a backend scaffo
 2026-12-16 independent execution. A clean archive of backend d77321c passed all 15 tests on a newly migrated disposable PostgreSQL 16 database. Coverage included booking contention, service completion, resolution, escalation and worker decisions using a simulated dispatcher.
 
 An isolated copy of FORGE's in-progress PIN implementation based on d77321c passed all 19 tests, including the independent two-customer session test. Python source manifest SHA-256 for backend and migrations was 7a5a20b68634e7e8fe0d61ec67795d90998dacf593d1645a900ea4183d61e0f8. Run Alembic upgrade head, enable AUTOCARE_RUN_POSTGRES_TESTS=1 on the loopback autocare_local fixture, then run pytest against backend and tests/test_voice_session_scope.py with the backend checkout on the import path. Provider calls were outside this run.
+
+## Live complaint call, 17 December 2026
+
+Operator reported authenticate 200, context 200, prepare 200, execute 201 (complaint creation), and slots 200. Creation request ID 5135468e-dc52-4e31-9f8f-8da2941b2285. FORGE correlated the creation receipt by time. The receipt has no HTTP request ID.
+
+Independent read-only PostgreSQL check: select complaint 0f69e622-c36c-437e-a6a6-9d27422f9bf9, join its vehicle and contact, then list all outbox jobs for that case. Expected initial state RECEIVED, version 1, with matching ownership. Observed exactly that for synthetic-1. Only CRM_SYNC was present, READY at zero attempts, with generation 0 of 1 applied. Remote stage has no independent readback. NEXUS owns delivery and comparison against RECEIVED.
+
+Demo sequence: show complaint creation and slot lookup. For booking, read back the exact proposed slot and leave it pending for an advisor to confirm directly with the customer. Exercise the appointment reminder after confirmed booking and feedback after service completion, checking current consent before each dispatch. Neither outbound workflow was due or demonstrated on this call.
