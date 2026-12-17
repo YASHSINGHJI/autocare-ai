@@ -6,6 +6,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+from pydantic import ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
@@ -14,7 +15,7 @@ from backend.api.schemas import (
     EscalateComplaint, RescheduleAppointment, Resolution,
 )
 from backend.domain import complaints
-from backend.domain.errors import Problem
+from backend.domain.errors import InvalidActionArguments, Problem, validation_issues
 from backend.persistence.models import (
     ACTIVE_CASE, OCCUPIED, ActionProposal, Appointment, Complaint, Contact, Receipt, Slot,
 )
@@ -42,19 +43,29 @@ class Confirmation:
 
 def parse_command(action: Action, arguments: dict, expected_version: int | None):
     payload = dict(arguments)
-    try:
-        case_id = None
-        if action == "create":
-            if expected_version is not None:
-                raise ValueError("Unexpected version")
-        else:
+    case_id = None
+    if action == "create":
+        if expected_version is not None:
+            raise InvalidActionArguments([{"path": "body.expected_version", "type": "unexpected"}])
+    else:
+        try:
             case_id = UUID(str(payload.pop("complaint_id")))
-            if "expected_version" in payload:
-                raise ValueError("Version must be at the top level")
-            payload["expected_version"] = expected_version
-        return case_id, COMMANDS[action].model_validate(payload)
-    except (KeyError, ValueError):
-        raise Problem(422, "invalid_request", "One or more action arguments are invalid.") from None
+        except KeyError:
+            raise InvalidActionArguments([{"path": "body.arguments.complaint_id", "type": "missing"}]) from None
+        except ValueError:
+            raise InvalidActionArguments([{"path": "body.arguments.complaint_id", "type": "uuid_parsing"}]) from None
+        if "expected_version" in payload:
+            raise InvalidActionArguments([{"path": "body.arguments.expected_version", "type": "unexpected"}])
+        payload["expected_version"] = expected_version
+    command = COMMANDS[action]
+    try:
+        return case_id, command.model_validate(payload)
+    except ValidationError as exc:
+        issues = validation_issues(exc.errors(include_input=False), command.model_fields, prefix=("body", "arguments"))
+        for issue in issues:
+            if issue["path"] == "body.arguments.expected_version":
+                issue["path"] = "body.expected_version"
+        raise InvalidActionArguments(issues) from None
 
 
 def format_summary(action, command, vehicle, language, zone, new_slot, current_slot):

@@ -10,11 +10,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException
 
-from backend.api.demo_voice import router as demo_voice_router
+from backend.api.demo_voice import PrepareRequest, router as demo_voice_router
 from backend.api.routes import router
 from backend.config import database_url, service_timezone
 from backend.domain.demo_auth import DemoAuth
-from backend.domain.errors import Problem
+from backend.domain.errors import InvalidActionArguments, Problem, validation_issues
 from backend.persistence.database import make_engine
 
 logger = logging.getLogger("uvicorn.error")
@@ -67,13 +67,24 @@ def create_app(bind_principal=None, *, demo_auth: DemoAuth | None = None, agent_
             content={"code": code, "message": message, "request_id": request.state.request_id},
         )
 
+    def log_prepare_validation(request: Request, issues: list[dict[str, str]]):
+        logger.info(json.dumps({
+            "event": "request_validation_failed", "request_id": request.state.request_id,
+            "route": "/agent/v1/prepare", "issues": issues,
+        }))
+
     @app.exception_handler(Problem)
     async def domain_error(request: Request, exc: Problem):
+        if isinstance(exc, InvalidActionArguments) and request.scope["route"].path == "/agent/v1/prepare":
+            log_prepare_validation(request, exc.issues)
         headers = {"WWW-Authenticate": "Bearer"} if exc.status == 401 else None
         return error(request, exc.status, exc.code, exc.message, headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
+        if getattr(request.scope.get("route"), "path", None) == "/agent/v1/prepare":
+            known_fields = {"body", *PrepareRequest.model_fields}
+            log_prepare_validation(request, validation_issues(exc.errors(), known_fields))
         return error(request, 422, "invalid_request", "One or more request fields are invalid.")
 
     @app.exception_handler(HTTPException)
