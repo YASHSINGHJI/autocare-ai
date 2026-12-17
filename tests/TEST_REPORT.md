@@ -53,3 +53,21 @@ Operator reported authenticate 200, context 200, prepare 200, execute 201 (compl
 Independent read-only PostgreSQL check: select complaint 0f69e622-c36c-437e-a6a6-9d27422f9bf9, join its vehicle and contact, then list all outbox jobs for that case. Expected initial state RECEIVED, version 1, with matching ownership. Observed exactly that for synthetic-1. Only CRM_SYNC was present, READY at zero attempts, with generation 0 of 1 applied. Remote stage has no independent readback. NEXUS owns delivery and comparison against RECEIVED.
 
 Demo sequence: show complaint creation and slot lookup. For booking, read back the exact proposed slot and leave it pending for an advisor to confirm directly with the customer. Exercise the appointment reminder after confirmed booking and feedback after service completion, checking current consent before each dispatch. Neither outbound workflow was due or demonstrated on this call.
+
+## CRM delivery and retry, 18 December 2026
+
+Worker `65c6684`, Kipps adapter `e6aac26`, disposable PostgreSQL 16 and synthetic records. All 11 checks passed. Seven cover worker outcomes, three cover the projection adapter, and one exercises both from complaint creation through delivery using a simulated Contacts client. The combined test applies the first patch, drops the first post-write readback and checks the same job is deferred until due. On the second attempt the matching case ID, stage, summary and generation produce DELIVERED. The provider sees exactly one update and retains an unrelated field. This run gives no live readback for the existing complaint.
+
+Reproduce in PowerShell with the three named worktrees and a fresh loopback database. Wait for PostgreSQL to accept connections before Alembic.
+
+```powershell
+Set-Location C:\Users\BIT\Desktop\autocare-forge
+docker run -d --rm --name sentinel-crm-qa-1218 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=autocare_local -p 127.0.0.1::5432 postgres:16-alpine
+$binding = docker port sentinel-crm-qa-1218 5432
+$env:DATABASE_URL = "postgresql+psycopg://postgres@$binding/autocare_local"
+$env:AUTOCARE_RUN_POSTGRES_TESTS = '1'
+$env:PYTHONPATH = (Resolve-Path ../autocare-nexus).Path
+.\.venv\Scripts\python.exe -m alembic -c migrations/alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m pytest backend/test_crm_sync.py ../autocare-nexus/integrations/kipps/test_projection.py ../autocare-sentinel/tests/test_crm_readback_retry.py -q -rs
+docker stop sentinel-crm-qa-1218
+```
