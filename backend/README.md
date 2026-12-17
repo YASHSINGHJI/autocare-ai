@@ -108,6 +108,28 @@ Use a direct PostgreSQL connection or a session pooler so the advisory lock surv
 commit before dispatch. Provider delivery reconciliation and live adapter registration are
 separate from this worker.
 
+## CRM outbox worker
+
+Use the existing gateway database URL and the Kipps adapter's tenant configuration
+from your secret store. The synthetic customer must already have a verified Kipps
+contact ID in its PostgreSQL contact link. The adapter factory takes no arguments
+and returns an object with `read(contact_ref)` and `write(contact_ref, projection)`
+methods. Reads must fail for a missing contact. Writes must patch the mapped contact
+without creating one.
+
+```powershell
+Set-Location 'C:\Users\BIT\Desktop\autocare-forge'
+$env:PYTHONPATH = 'C:\Users\BIT\Desktop\autocare-nexus'
+.\.venv\Scripts\python.exe -m backend.worker.crm_sync --adapter integrations.kipps.projection:create_adapter --complaint-id 0f69e622-c36c-437e-a6a6-9d27422f9bf9 --drain
+```
+
+Omit `--drain` for continuous polling and omit `--complaint-id` to process all
+contacts. The worker takes a per-contact PostgreSQL row lock until
+readback completes. Use bounded provider timeouts. Successful readback advances
+`contact_link.projected_generation` and marks the job `DELIVERED` together. Read or
+write failures retry up to five attempts with backoff. A drain exits when no matching
+work is currently due, including when a retry is scheduled for later.
+
 ## Controlled voice demo authentication
 
 For each synthetic contact already provisioned in PostgreSQL, generate a fixture with
