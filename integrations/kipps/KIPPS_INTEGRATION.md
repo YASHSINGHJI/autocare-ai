@@ -102,3 +102,22 @@ For booking, ask for a service-local date and call slots. Offer only returned ti
 
 On 401 clear call state and require fresh verification. On 429 stop verification. On 403 or 404 disclose no customer details and offer advisor assistance. On 409 refresh context and slots as appropriate, prepare a fresh proposal and obtain any required new confirmation. On 422 correct the input using verified values. On timeout or server error never claim success or create a replacement proposal to retry a write. Reconcile using the same execution token when supported, otherwise refer to an advisor. At hang-up discard all private call state.
 ```
+
+### Existing-contact CRM worker
+
+Set KIPPS_API_KEY privately. Set KIPPS_FIELD_CASE_ID, KIPPS_FIELD_STAGE,
+KIPPS_FIELD_SUMMARY and KIPPS_FIELD_GENERATION to four dedicated tenant text
+field names. The PostgreSQL contact mapping must contain the verified Kipps
+contact UUID. The adapter never provisions a contact. It checks the returned ID,
+preserves custom fields from the preceding read, and refuses an incomplete
+projection or a newer generation. Concurrent external custom-field edits between
+GET and PATCH are unverified. Use the worker with both implementation branches
+on the Python path and DATABASE_URL pointing to the running database.
+
+```powershell
+python -m backend.worker.crm_sync --adapter integrations.kipps.projection:create_adapter --complaint-id 0f69e622-c36c-437e-a6a6-9d27422f9bf9 --drain
+```
+
+The worker compares a fresh Contacts read with the desired PostgreSQL projection.
+A successful process exit alone does not establish delivery. Check the job status
+and projected_generation. Local adapter tests use a test double.
