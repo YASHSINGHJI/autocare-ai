@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Service desk | AutoCare AI</title>
+  <link rel="stylesheet" href="./advisor.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="masthead"><div class="container">AutoCare AI<span> / Service desk</span></div></header>
+  <main class="container">
+    <div class="intro">
+      <h1>Service desk</h1>
+      <p id="mode">Loading advisor workspace…</p>
+    </div>
+    <div class="workspace">
+      <aside aria-label="Find a complaint">
+        <form id="staff-sign-in" hidden>
+          <label for="staff-token">Local staff token</label>
+          <input id="staff-token" type="password" required autocomplete="off" spellcheck="false">
+          <button type="submit">Connect to staff API</button>
+        </form>
+        <section id="fixture-queue" hidden>
+          <h2>Demo complaints</h2>
+          <ul id="fixtures" class="queue"></ul>
+        </section>
+        <form id="lookup" hidden>
+          <label for="complaint-id">Complaint ID</label>
+          <input id="complaint-id" placeholder="Paste the complaint UUID" required autocomplete="off">
+          <button type="submit">Open complaint</button>
+        </form>
+        <section>
+          <div class="section-heading">
+            <h2>Pending escalations</h2>
+            <button id="refresh" type="button" class="quiet" hidden>Refresh</button>
+          </div>
+          <p id="queue-status" role="status">Loading escalations…</p>
+          <ul id="escalations" class="queue"></ul>
+        </section>
+      </aside>
+      <section class="case-pane" aria-label="Selected complaint" aria-busy="true">
+        <p id="feedback" role="status"></p>
+        <p id="empty">Open a complaint to see its details.</p>
+        <div id="details" hidden>
+          <div class="case-heading">
+            <div>
+              <h2 id="case-title"></h2>
+              <p id="case-id" class="case-id"></p>
+            </div>
+            <span id="case-state" class="pill"></span>
+          </div>
+          <p id="description"></p>
+          <dl class="case-meta">
+            <div><dt>Vehicle</dt><dd id="vehicle"></dd></div>
+            <div><dt>Language</dt><dd id="language"></dd></div>
+          </dl>
+          <section>
+            <h3>Appointment</h3>
+            <p id="booking"></p>
+            <p id="booking-id" class="case-id"></p>
+          </section>
+          <section id="handoff" class="handoff" hidden>
+            <h3>Escalation</h3>
+            <p id="handoff-status"></p>
+            <p id="handoff-reason"></p>
+            <p id="handoff-summary"></p>
+            <button type="button" id="acknowledge" hidden>Acknowledge case</button>
+          </section>
+          <section id="history" hidden>
+            <h3>Complaint history</h3>
+            <ol id="events"></ol>
+          </section>
+          <form id="completion" hidden>
+            <h3>Complete service</h3>
+            <label for="summary">Service summary</label>
+            <textarea id="summary" rows="3" required></textarea>
+            <button type="submit">Mark service complete</button>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

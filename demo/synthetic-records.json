@@ -1,0 +1,31 @@
+{
+  "purpose": "Illustrative demo fixtures only. These records have no delivery destination.",
+  "customers": [
+    {
+      "alias": "DEMO-C01",
+      "name": "Avery Demo",
+      "preferred_language": "en",
+      "vehicle_alias": "DEMO-V01"
+    },
+    {
+      "alias": "DEMO-C02",
+      "name": "Kiran Demo",
+      "preferred_language": "hi",
+      "vehicle_alias": "DEMO-V02"
+    }
+  ],
+  "vehicles": [
+    {
+      "alias": "DEMO-V01",
+      "owner_alias": "DEMO-C01",
+      "display_label": "Blue hatchback",
+      "issue": "Cabin air conditioning blows warm air"
+    },
+    {
+      "alias": "DEMO-V02",
+      "owner_alias": "DEMO-C02",
+      "display_label": "White compact SUV",
+      "issue": "Cabin blower cuts out intermittently"
+    }
+  ]
+}
