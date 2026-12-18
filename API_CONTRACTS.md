@@ -40,3 +40,14 @@ For book, reschedule, cancel and resolution, show the exact summary in the custo
 After authentication and ownership checks, replay an already committed receipt before checking expiry or expected_version. First execution locks the proposal and rechecks the current version and all guards. Commit consumption, receipt, domain writes and jobs together. A repeated token returns the original response. A fresh token cannot bypass active-case, state or booking constraints. Discovery is read-only and requires no idempotency key.
 
 Errors return {code, message, request_id}. Use 401 for invalid caller credentials, 403 for insufficient role, 404 for missing or foreign customer resources, 409 for slot_taken, stale_version, invalid_transition or key_reused, and 422 for malformed fields. No tokens, full phone numbers or conversation text in logs. Optional advisor UI calls the same API for service completion and escalation acknowledgement. Staff provisioning and vehicle verification are controlled demo fixtures for the MVP.
+
+## Controlled voice demo authentication (ADR 0005)
+
+Abhinav approved this exception for pre-provisioned synthetic customers only. It replaces the native caller-number prerequisite for this demo. Authenticate the integration with its dedicated bearer credential on every function request.
+
+| Function | Request | Result |
+|---|---|---|
+| POST /agent/v1/authenticate | JSON strings customer_id and support_pin | 200 with opaque session_token and expires_at (UTC). Return Cache-Control: no-store. |
+| Existing context, slots, prepare and execute functions in demo voice mode | Existing JSON fields plus session_token | Resolve the principal from server-side session state before any customer lookup. Strip the token before calling the existing service. |
+
+Use a generic 401 for invalid credentials or expired sessions and 429 for throttled attempts. Verification may read only the provisioned authentication fixture before success. No pre-auth database or CRM writes. See ADR 0005 for limits and credential handling. All ownership, proposal confirmation, idempotency and lifecycle guards continue to apply.
