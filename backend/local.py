@@ -4,6 +4,7 @@ from secrets import compare_digest
 from fastapi import Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.agent_gateway import _demo_voice_confirmation
 from backend.api.auth import Advisor
 from backend.config import local_database_url
 from backend.main import create_app
@@ -36,7 +37,8 @@ def create_local_app():
                 return identity
         return None
 
-    app = create_app(bind)
+    verifier = _demo_voice_confirmation if os.getenv("AUTOCARE_DEMO_ALLOW_VOICE_CONFIRMATION") == "1" else None
+    app = create_app(bind, verify_confirmation=verifier)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://127.0.0.1:8765"],
