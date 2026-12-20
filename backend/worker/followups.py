@@ -1,20 +1,26 @@
+import argparse
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 import logging
-from typing import Literal
+from time import sleep
+from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from backend.api.schemas import EscalateComplaint
+from backend.config import database_url
 from backend.domain import complaints
 from backend.persistence.case_lock import dispatch_lock
+from backend.persistence.database import make_engine
 from backend.persistence.models import Appointment, Complaint, Contact, Handoff, OutboxJob, Slot
 
 LEASE = timedelta(seconds=60)
 RETRY_DELAY = timedelta(minutes=1)
+POLL_SECONDS = 2
 CASE_STATES = {"REMIND": "BOOKED", "CONFIRM": "AWAITING_CONFIRMATION"}
 KINDS = tuple(CASE_STATES)
 MAX_ATTEMPTS = 3
@@ -44,6 +50,16 @@ class DispatchResult:
     # RETRY is reserved for definitive evidence that the call was not submitted.
     status: Literal["ACCEPTED", "FAILED", "RETRY", "UNKNOWN"]
     provider_ref: str | None = None
+
+
+class FollowupAdapter(Protocol):
+    """Bound external calls below the worker lease duration."""
+
+    def lookup(self, contact_ref: str) -> Consent:
+        """Fetch current consent, E.164 destination, and language for a contact."""
+
+    def send(self, request: Followup) -> DispatchResult:
+        """Trigger the configured reminder or confirmation workflow."""
 
 
 def _release(job: OutboxJob, status: str, error: str | None = None) -> None:
@@ -199,3 +215,40 @@ def run_once(
                 _refer_failure(db, job, contact, case)
         logger.info("followup_dispatch_result", extra={"job_id": str(job_id), "outcome": status})
     return job_id
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Process due REMIND and CONFIRM outbox jobs.")
+    parser.add_argument("--adapter", required=True, metavar="MODULE:FACTORY")
+    parser.add_argument("--worker", default=f"followup-worker-{uuid4().hex[:8]}")
+    parser.add_argument("--drain", action="store_true", help="Exit when no matching jobs are due.")
+    args = parser.parse_args()
+    module, separator, name = args.adapter.partition(":")
+    if not (module and separator and name):
+        parser.error("--adapter must be MODULE:FACTORY")
+    url = database_url()
+    if url is None:
+        parser.error("DATABASE_URL must point to the existing PostgreSQL database")
+
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter(
+        "%(asctime)s %(levelname)s %(message)s job_id=%(job_id)s outcome=%(outcome)s",
+        defaults={"job_id": "-", "outcome": "-"},
+    ))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
+    adapter: FollowupAdapter = getattr(import_module(module), name)()
+    engine = make_engine(url)
+    try:
+        while True:
+            if run_once(engine, args.worker, adapter.lookup, adapter.send) is None:
+                if args.drain:
+                    break
+                sleep(POLL_SECONDS)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        engine.dispose()
+
+
+if __name__ == "__main__":
+    main()
