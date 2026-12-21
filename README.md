@@ -8,20 +8,20 @@
 
 ```mermaid
 flowchart LR
-  Customer([Customer]) <-->|Voice / WhatsApp| KippsAgent[Kipps AI Agent]
-  KippsAgent -->|POST /agent/v1/*| Gateway[FastAPI Gateway]
-  Advisor([Service Advisor]) -->|Staff UI / Bearer| StaffAPI[FastAPI /v1/*]
-  Gateway --> Domain[Domain Services & State Machine]
+  Customer(["Customer"]) <-->|"Voice / WhatsApp"| KippsAgent["Kipps AI Agent"]
+  KippsAgent -->|"POST /agent/v1/*"| Gateway["FastAPI Gateway"]
+  Advisor(["Service Advisor"]) -->|"Staff UI / Bearer"| StaffAPI["FastAPI /v1/*"]
+  Gateway --> Domain["Domain Services & State Machine"]
   StaffAPI --> Domain
-  Domain -->|Single-transaction ACID + Outbox| PG[(PostgreSQL 16)]
-  PG <-->|Row-locked Outbox| CRMWorker[crm_sync Worker]
-  PG <-->|Leased Outbox| FollowupWorker[followups Worker]
-  CRMWorker --> KippsAdapter[integrations/kipps]
+  Domain -->|"Single-transaction ACID + Outbox"| PG[("PostgreSQL 16")]
+  PG <-->|"Row-locked Outbox"| CRMWorker["crm_sync Worker"]
+  PG <-->|"Leased Outbox"| FollowupWorker["followups Worker"]
+  CRMWorker --> KippsAdapter["integrations/kipps"]
   FollowupWorker --> KippsAdapter
-  KippsAdapter <-->|Api-Key HTTPS + Readback| KippsCRM[Kipps Contacts CRM]
-  KippsAdapter -->|REMIND / CONFIRM| KippsWF[Kipps Workflow Templates]
+  KippsAdapter <-->|"Api-Key HTTPS + Readback"| KippsCRM["Kipps Contacts CRM"]
+  KippsAdapter -->|"REMIND / CONFIRM"| KippsWF["Kipps Workflow Templates"]
   KippsWF --> Customer
-  KippsAgent -.->|Native Handoff| Advisor
+  KippsAgent -.->|"Native Handoff"| Advisor
 ```
 
 ### Design Principles
@@ -36,15 +36,15 @@ flowchart LR
 ```mermaid
 stateDiagram-v2
   [*] --> RECEIVED: create
-  RECEIVED --> CLASSIFIED: classify (clear, safe)
-  RECEIVED --> ESCALATED: safety flag / uncertain
-  CLASSIFIED --> BOOKED: book (atomic slot lock)
+  RECEIVED --> CLASSIFIED: classify
+  RECEIVED --> ESCALATED: safety or uncertain
+  CLASSIFIED --> BOOKED: book slot
   BOOKED --> BOOKED: reschedule
-  BOOKED --> IN_SERVICE: check-in (advisor)
-  IN_SERVICE --> AWAITING_CONFIRMATION: complete-service (advisor)
+  BOOKED --> IN_SERVICE: check in
+  IN_SERVICE --> AWAITING_CONFIRMATION: complete service
   AWAITING_CONFIRMATION --> CLOSED: customer confirms resolved
   AWAITING_CONFIRMATION --> REOPENED: issue persists
-  REOPENED --> ESCALATED: auto-escalate (unresolved_post_service)
+  REOPENED --> ESCALATED: auto-escalate
   ESCALATED --> RECEIVED: advisor resume
   RECEIVED --> CANCELLED: withdraw
   CLASSIFIED --> CANCELLED: withdraw
